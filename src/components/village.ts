@@ -43,7 +43,7 @@ export interface UpgradeView {
     plan: UpgradePlan;
     /** The resource chosen to move, and its tile: the tiles it can go to can be tapped, instead of those to upgrade. */
     selected_resource: { tile_id: number, resource: ResourceType } | null;
-    /** The tile you're choosing how to pay for (never while a resource is chosen). */
+    /** The tile chosen to upgrade, with its panel open (never while a resource is chosen). */
     upgrading_tile_id: number | null;
     /** The tile last upgraded, or moved to, where Confirm waits for the keyboard. */
     previously_changed_tile_id: number | null;
@@ -141,7 +141,8 @@ export class VillageComponent extends BaseComponent<any> {
     public async setUpgrade(view: UpgradeView | null, change: UpgradeChange = {}): Promise<void> {
         const pid = view?.player_id ?? this.upgradeView?.player_id;
         this.upgradeView = view;
-        this.selectable = new Set(!view || view.upgrading_tile_id != null ? [] : view.selected_resource
+        this.selected = view?.upgrading_tile_id ?? null;
+        this.selectable = new Set(!view ? [] : view.selected_resource
             ? view.plan.destinations(view.selected_resource.tile_id, view.selected_resource.resource).keys() : view.plan.upgradableNow());
         if (pid == null) { return; }
         const { resource_moved: moved, tile_upgraded: upgraded } = change;
@@ -350,7 +351,7 @@ export class VillageComponent extends BaseComponent<any> {
      */
     private tileDivs(tile: VillageTile, row: number, col: number, open: number[], sides: string, uv: UpgradeView | null = null): HTMLElement[] {
         if (uv?.plan.isUpgraded(tile.tile_id)) { tile = { ...tile, tiletype: upgradedType(tile.tiletype) }; }
-        const unconfirmed = tile.pending || uv?.plan.isUpgraded(tile.tile_id) || uv?.upgrading_tile_id == tile.tile_id;
+        const unconfirmed = tile.pending || uv?.plan.isUpgraded(tile.tile_id);
         const can = uv && this.selectable.has(tile.tile_id);
         // The outline, right after the tile (the CSS shows it on hover and focus of the tile before it)
         const mark = Html.div({ id: `kf_mark_${tile.tile_id}`, classes: ['kf_tile_mark', unconfirmed ? 'kf_pending_mark' : can ? 'kf_can_mark' : ''], attrs: { 'aria-hidden': 'true' },
@@ -361,6 +362,8 @@ export class VillageComponent extends BaseComponent<any> {
             uses.style.cssText = `--kf-row: ${row}; --kf-col: ${col}`;
         }
         const resources = uv ? this.resourceButtons(tile, row, col, uv) : this.resourcesDiv(tile, row, col);
+        // Two rows of resources as large as that need the workers' room, so those move up
+        if (uv && uses && resources && resources.childElementCount > 1) { uses.classList.add('kf_uses_up'); }
         this.sides.set(tile.tile_id, sides);
         return [this.tileDiv(tile, row, col), mark, ...(uses ? [uses] : []), ...(resources ? [resources] : []), ...(uv ? this.upgradeDetails(tile, row, col, uv) : [])];
     }
@@ -427,7 +430,7 @@ export class VillageComponent extends BaseComponent<any> {
         const pills = RESOURCE_ORDER.filter(r => before[r] || now[r]).map(r => {
             const n = now[r] ?? 0, name = this.translations.resource(r);
             const classes = ['kf_res_pill', n != (before[r] ?? 0) ? 'kf_res_changed' : ''];
-            if (uv.upgrading_tile_id != null || !uv.plan.canMove(tile.tile_id, r)) {
+            if (!uv.plan.canMove(tile.tile_id, r)) {
                 return Html.span({ classes, attrs: { 'data-kf-kind': r, 'aria-hidden': 'true' } }, ...this.pillContent(r, n));
             }
             const chosen = uv.selected_resource?.tile_id == tile.tile_id && uv.selected_resource.resource == r;
@@ -442,6 +445,7 @@ export class VillageComponent extends BaseComponent<any> {
             return b;
         });
         const el = this.pillRows(tile, row, col, pills, {});
+        el?.classList.add('kf_res_moving');
         // Where the chosen resource can go, a tap anywhere on the tile sends it there, the other resources included
         if (uv.selected_resource && this.selectable.has(tile.tile_id)) { el?.classList.add('kf_res_through'); }
         return el;

@@ -3,10 +3,12 @@ import { PendingUse } from "../components/activations";
 import { askToConfirm } from "../components/dialogs";
 import { MarketComponent } from "../components/market";
 import { PanelsComponent } from "../components/panels";
+import { focusTile, TilePanel } from "../components/tilepanel";
 import { TileInfoCardComponent } from "../components/tileinfocard";
 import { TranslationComponent } from "../components/translation";
 import { UpgradeChange, UpgradeView, VillageComponent } from "../components/village";
-import { KFGameDatas, KFPlayer, ResourceType, SkillType, VillageTile } from "../kfdata";
+import { KFGameDatas, KFPlayer, ResourceType, VillageTile } from "../kfdata";
+import { Html } from "../libs/html";
 import { andList } from "../libs/placement";
 import { resourceCounts } from "../libs/resources";
 import { ResourceMove, upgradedType, UpgradePayment, UpgradePlan, UpgradeRequest, UpgradeSetup } from "../libs/upgrades";
@@ -30,22 +32,24 @@ export interface MoveAndUpgradeArgs {
  * Moving resources and upgrading, the second part of your turn when the tile you use allows it (#78), as
  * in the mockup's "Move, upgrade" step. A client state: the server is still in PlayerTurn, and nothing is
  * sent until you confirm. Tap a resource and then a tile to move it, or an outlined tile to upgrade it, in
- * any order. Going back the way it came gives a resource its moves back. An upgrade you can pay for in
- * more than one way asks how.
+ * any order. Going back the way it came gives a resource its moves back. A tile to upgrade opens a panel
+ * beside it, as for a bid, with a button for each way to pay: so a tap that misses a resource on it doesn't
+ * upgrade it, and nothing for upgrading covers the tiles.
  */
 export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
 
     private plan!: UpgradePlan;
     private selected: { tileId: number, resource: ResourceType } | null = null;
-    /** The tile being upgraded while you choose how to pay: a tool first, if there's a choice, then resources. */
-    private choosing: { tileId: number, skill?: SkillType | null } | null = null;
+    /** The tile chosen to upgrade, its panel open, and whether that shows what the upgraded side does. */
+    private choosing: { tileId: number, upgradedSide: boolean } | null = null;
+    private readonly panel = new TilePanel(() => this.stepBack());
     private last: number | null = null;
     /** Confirmed and on its way to the server: the plan stays as it is, unless the server refuses it. */
     private sent = false;
     private readonly onTile = (t: VillageTile) => this.tapTile(t.tile_id);
     private readonly onKey = (e: KeyboardEvent) => {
         const typing = (e.target as Element | null)?.closest('input, textarea, [contenteditable="true"]');
-        if (e.key == 'Escape' && !typing && !e.defaultPrevented && (this.selected || this.choosing)) { e.preventDefault(); this.stepBack(); }
+        if (e.key == 'Escape' && !typing && !e.defaultPrevented && this.selected) { e.preventDefault(); this.stepBack(); }
     };
 
     constructor(bga: Bga<KFPlayer, KFGameDatas>, animationManager: AnimationManager, private market: MarketComponent, private villages: VillageComponent,
@@ -74,6 +78,7 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
     override onLeavingState(args: MoveAndUpgradeArgs, isCurrentPlayerActive: boolean): void {
         this.villages.removeHandler(this.onTile);
         document.removeEventListener('keydown', this.onKey);
+        this.panel.close();
         void this.villages.setUpgrade(null);
         this.showUse(null);
     }
@@ -110,8 +115,7 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
     }
 
     private focusUsedTile(options?: FocusOptions): void {
-        const id = this.args.use.tileId;
-        document.querySelector<HTMLElement>(`#kf_lot_${id} .kf_lot_tile, #kf_tile_${id}`)?.focus(options);
+        focusTile(this.args.use.tileId, options);
     }
 
     private render(change: UpgradeChange = {}): void {
@@ -123,11 +127,6 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
         const text = this.statusText();
         this.bga.statusBar.setTitle(text);
         this.say(text);
-        if (this.choosing) { this.showPayments(); return; }
-        // A tap upgrades at once, so this is where to read what the upgraded side does
-        if (this.plan.upgrades.length == 1 && !this.selected) {
-            document.getElementById('pagemaintitletext')?.append(' ', this.tileInfoCard.button(upgradedType(this.villages.tile(this.plan.upgrades[0]!.tile_id)!.tiletype)));
-        }
         this.bga.statusBar.addActionButton(_('Confirm'), () => this.confirm());
         this.bga.statusBar.addActionButton(_('Restart turn'), () => this.restart(), { color: 'alert', classes: 'kf_cancel' });
     }
@@ -138,6 +137,7 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
         if (this.sent) { return; }
         const same = this.selected?.tileId == tileId && this.selected.resource == resource;
         this.selected = same ? null : { tileId, resource };
+        this.closePanel();
         this.render();
     }
 
@@ -152,27 +152,20 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
             this.render({ resource_moved: { resource, from_tile_id: from, to_tile_id: tileId } });
             // The keyboard goes with the resource, to move it on or back; Confirm comes just after
             (document.getElementById(`kf_res_${tileId}_${resource}`) ?? document.getElementById(`kf_tile_${tileId}`))?.focus({ preventScroll: true });
+        } else if (this.choosing?.tileId == tileId) {
+            this.stepBack();
         } else if (this.plan.canUpgrade(tileId)) {
-            this.choosing = { tileId };
-            this.payOrAsk();
+            this.choosing = { tileId, upgradedSide: false };
+            this.render();
+            this.panel.open(tileId, 'kf_pick_title', ...this.panelContent());
+            this.panel.find('.kf_go')?.focus({ preventScroll: true });
         }
-    }
-
-    /** Upgrades the tile if there's one way left to pay for it, else asks for the next choice. */
-    private payOrAsk(): void {
-        const { tileId, skill } = this.choosing!;
-        const tools = this.plan.toolOptions(tileId), mixes = this.plan.resourceOptions(tileId);
-        const tool = skill !== undefined ? skill : tools.length == 1 ? tools[0]! : undefined;
-        if (tool !== undefined) { this.choosing!.skill = tool; }
-        if (tool !== undefined && mixes.length == 1) { this.upgrade({ resources: mixes[0]!, skill: tool }); return; }
-        this.render();
-        document.querySelector<HTMLElement>('#generalactions .kf_pay')?.focus();
     }
 
     private upgrade(payment: UpgradePayment): void {
         const { tileId } = this.choosing!;
         this.plan.upgrade(tileId, payment);
-        this.choosing = null;
+        this.closePanel();
         this.last = tileId;
         this.render({ tile_upgraded: tileId });
         document.getElementById(`kf_tile_${tileId}`)?.focus({ preventScroll: true });
@@ -182,21 +175,45 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
     private stepBack(): void {
         const at = this.selected ? `kf_res_${this.selected.tileId}_${this.selected.resource}` : `kf_tile_${this.choosing?.tileId}`;
         this.selected = null;
-        this.choosing = null;
+        this.closePanel();
         this.render();
         focusInView(document.getElementById(at));
     }
 
-    /** One button for each way to pay, and Cancel. */
-    private showPayments(): void {
-        const { tileId, skill } = this.choosing!;
-        const pay = (text: string, choose: () => void) => this.bga.statusBar.addActionButton(text, choose, { classes: 'kf_pay' });
-        if (skill === undefined) {
-            this.plan.toolOptions(tileId).forEach(s => pay(`1 ${this.translations.skill(s!)}`, () => { this.choosing!.skill = s; this.payOrAsk(); }));
+    private closePanel(): void {
+        this.choosing = null;
+        this.panel.close();
+    }
+
+    /** The panel: the tile's name, with what its upgraded side does, and Upgrade with what it costs, or a button for each way to pay. */
+    private panelContent(): HTMLElement[] {
+        const c = this.choosing!, type = this.villages.tile(c.tileId)!.tiletype;
+        const side = Html.button({ classes: 'kf_pick_rules', text: _('Upgraded side'), attrs: { 'aria-expanded': c.upgradedSide } });
+        side.addEventListener('click', () => {
+            c.upgradedSide = !c.upgradedSide;
+            this.panel.show(this.panelContent());
+            this.panel.find('.kf_pick_rules')?.focus({ preventScroll: true });
+        });
+        const head = Html.div({ classes: 'kf_pick_head' }, Html.h3({ id: 'kf_pick_title', text: this.translations.tileName(type) }), side);
+        const rules = c.upgradedSide ? [this.tileInfoCard.list(upgradedType(type))] : [];
+
+        const ways = this.plan.toolOptions(c.tileId).flatMap(skill => this.plan.resourceOptions(c.tileId).map(resources => ({ resources, skill })));
+        const actions = Html.div({ classes: 'kf_pick_actions' }), msg = Html.p({ id: 'kf_pick_msg', classes: 'kf_pick_rule' });
+        const out = [head, ...rules, msg];
+        if (ways.length == 1) {
+            msg.append(_('Upgrading it costs'), ' ', ...this.costParts(ways[0]!));
+            this.bga.statusBar.addActionButton(_('Upgrade'), () => this.upgrade(ways[0]!), { destination: actions, classes: 'kf_go' }).setAttribute('aria-describedby', msg.id);
         } else {
-            this.plan.resourceOptions(tileId).forEach(mix => pay(this.counts(mix).join(', '), () => this.upgrade({ resources: mix, skill })));
+            msg.append(_('Upgrade it, paying with'));
+            out.push(Html.div({ classes: 'kf_pick_ways', attrs: { role: 'group', 'aria-labelledby': msg.id } }, ...ways.map(w => {
+                // Light, as the resources on the tile are: iron would hardly show on blue
+                const b = Html.button({ classes: ['kf_go', 'kf_pick_way'], attrs: { 'aria-label': this.costOf(w).join(', ') } }, ...this.costParts(w));
+                b.addEventListener('click', () => this.upgrade(w));
+                return b;
+            })));
         }
-        this.bga.statusBar.addActionButton(_('Cancel'), () => this.stepBack(), { color: 'alert', classes: 'kf_cancel' });
+        this.bga.statusBar.addActionButton(_('Cancel'), () => this.stepBack(), { color: 'alert', classes: 'kf_cancel', destination: actions });
+        return [...out, actions];
     }
 
     private async confirm(): Promise<void> {
@@ -204,6 +221,7 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
         const left = this.leftText(this.plan.canStillMove() ? this.plan.movesLeft : 0, this.plan.upgradableNow().length ? this.plan.upgradesLeft : 0);
         if (left && !await askToConfirm(this.bga.gameui.format_string(_('${left} left'), { left }), _('Confirm anyway?'))) { return; }
         this.sent = true;
+        if (this.choosing) { this.closePanel(); this.render(); }
         try {
             await this.bga.actions.performAction('actActivateUpgrade', { ...this.args.activate_args, resource_moves: JSON.stringify(this.plan.steps()), tile_upgrades: JSON.stringify(this.plan.upgrades) });
             this.focusUsedTile({ preventScroll: true });
@@ -224,6 +242,18 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
         return resourceCounts(resources).map(([r, n]) => `${n} ${this.translations.resource(r)}`);
     }
 
+    /** "1 wood", "1 stone", "1 saw" */
+    private costOf(payment: UpgradePayment): string[] {
+        return [...this.counts(payment.resources), ...(payment.skill ? [`1 ${this.translations.skill(payment.skill)}`] : [])];
+    }
+
+    /** The same, each with its icon, as on the tile. */
+    private costParts(payment: UpgradePayment): HTMLElement[] {
+        const icons: [string, string][] = [...resourceCounts(payment.resources).map(([r]): [string, string] => ['kf_icon_resource', r]), ...(payment.skill ? [['kf_icon_skill', payment.skill] as [string, string]] : [])];
+        return this.costOf(payment).map((text, i) => Html.span({ classes: 'kf_cost_part' },
+            Html.span({ classes: ['kf_icon', icons[i]![0]], attrs: { 'data-kf-kind': icons[i]![1], 'aria-hidden': 'true' } }), text));
+    }
+
     /** "2 moves and 1 upgrade", or empty when there's neither. */
     private leftText(moves: number, upgrades: number): string {
         return andList([moves == 1 ? _('1 move') : moves ? this.bga.gameui.format_string(_('${n} moves'), { n: String(moves) }) : '',
@@ -233,7 +263,6 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
     private statusText(): string {
         const plan = this.plan, moves = plan.movesLeft, use = this.args.use.tileId;
         const name = this.translations.tileName((this.market.tile(use) ?? this.villages.tile(use))!.tiletype);
-        if (this.choosing) { return this.bga.gameui.format_string(_('Upgrade ${tile}: pay with'), { tile: this.tileName(this.choosing.tileId) }); }
         if (this.selected) {
             const { tileId, resource } = this.selected, so = plan.arrival(tileId, resource), what = this.translations.resource(resource);
             return so
@@ -244,7 +273,7 @@ export class MoveAndUpgradeState extends BaseState<MoveAndUpgradeArgs> {
         if (plan.upgrades.length) {
             // Costs in brackets: "Wainwright (1 stone, 1 iron) and Quarryman (1 pickaxe)"
             const paid = plan.upgrades.map(u => this.bga.gameui.format_string(_('${tile} (${cost})'), { tile: this.tileName(u.tile_id),
-                cost: [...this.counts(u.payment.resources), ...(u.payment.skill ? [`1 ${this.translations.skill(u.payment.skill)}`] : [])].join(', ') }));
+                cost: this.costOf(u.payment).join(', ') }));
             return [this.bga.gameui.format_string(_('Not confirmed: upgrade ${tiles}'), { tiles: andList(paid) }), left ? this.bga.gameui.format_string(_('${left} left'), { left }) : ''].filter(x => x).join('. ');
         }
         // Short: BGA keeps the status bar in view only while it's under a fifth of the window's height (phones)

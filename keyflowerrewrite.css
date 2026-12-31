@@ -919,17 +919,6 @@ body:has(.kf_return:hover, .kf_return:focus-visible) .kf_village_map .kf_tile_ma
     outline-offset: 1px;
 }
 
-/* Ways to pay for an upgrade, up to six: on phones they sit closer together, as BGA stops keeping the status
-   bar in view once it's taller than a fifth of the window */
-@media (max-width: 499px) {
-    #page-title .kf_pay,
-    #page-title .kf_pay ~ .kf_cancel {
-        margin: 4px 2px;
-        padding-left: 7px;
-        padding-right: 7px;
-    }
-}
-
 /* Next tile or Confirm, and Return, beside the chosen tile for the keyboard and screen readers (the status bar
    has them for everyone): each shows under the tile's Turn while it has the focus */
 .kf_village_map .kf_next_steps {
@@ -1151,7 +1140,7 @@ body:has(.kf_return:hover, .kf_return:focus-visible) .kf_village_map .kf_tile_ma
  * 15px tall at game size, phones included (11px text), full size on larger tiles.
  * The workers are always right before the pills (village.ts), so this needs no class.
  */
-.kf_village_map .kf_uses + .kf_tile_res:has(.kf_res_row + .kf_res_row) {
+.kf_village_map .kf_uses + .kf_tile_res:not(.kf_res_moving):has(.kf_res_row + .kf_res_row) {
     --kf-use-size: calc(var(--kf-tile-w) * 17 / 128 + 4px); /* as .kf_uses */
     --kf-pill-h: clamp(15px, calc((var(--kf-tile-h) * 0.5 - var(--kf-use-size) - 5px) / 2), 20px);
     --kf-pill-icon: min(16px, calc(var(--kf-pill-h) - 2px));
@@ -1161,18 +1150,18 @@ body:has(.kf_return:hover, .kf_return:focus-visible) .kf_village_map .kf_tile_ma
     gap: 2px;
 }
 
-.kf_village_map .kf_uses + .kf_tile_res:has(.kf_res_row + .kf_res_row) .kf_res_row {
+.kf_village_map .kf_uses + .kf_tile_res:not(.kf_res_moving):has(.kf_res_row + .kf_res_row) .kf_res_row {
     gap: 2px;
 }
 
-.kf_village_map .kf_uses + .kf_tile_res:has(.kf_res_row + .kf_res_row) .kf_res_pill {
+.kf_village_map .kf_uses + .kf_tile_res:not(.kf_res_moving):has(.kf_res_row + .kf_res_row) .kf_res_pill {
     padding: calc((var(--kf-pill-h) - var(--kf-pill-icon)) / 2) calc(var(--kf-pill-h) * 0.4 - 2px)
         calc((var(--kf-pill-h) - var(--kf-pill-icon)) / 2) calc(var(--kf-pill-h) * 0.4 - 3px);
     font-size: min(12px, calc(var(--kf-pill-h) - 4px));
     line-height: var(--kf-pill-icon);
 }
 
-.kf_village_map .kf_uses + .kf_tile_res:has(.kf_res_row + .kf_res_row) .kf_icon_resource {
+.kf_village_map .kf_uses + .kf_tile_res:not(.kf_res_moving):has(.kf_res_row + .kf_res_row) .kf_icon_resource {
     width: var(--kf-pill-icon);
     height: var(--kf-pill-icon);
 }
@@ -1204,11 +1193,43 @@ button.kf_res_pill {
     box-shadow: 0 0 0 2px #1d5ea8, 0 1px 3px rgb(0 0 0 / 0.35);
 }
 
-/* Easier to tap: 4px more around it, up to the next pill */
+/* On your village they're 32px high while you move them, to be easy to tap; those that can't move too, so none
+   changes size on the way */
+.kf_village_map .kf_res_moving {
+    left: calc(var(--kf-col) * var(--kf-col-step) * var(--kf-tile-w) + var(--kf-tile-w) * 0.5);
+    top: calc((var(--kf-row) * var(--kf-row-step) + 1) * var(--kf-tile-h) - 4px);
+    gap: 5px;
+}
+
+.kf_res_moving .kf_res_row {
+    gap: 5px;
+}
+
+.kf_res_moving .kf_res_pill {
+    box-sizing: border-box;
+    justify-content: center;
+    gap: 4px;
+    min-width: 46px;
+    height: 32px;
+    padding: 0 7px;
+    font-size: 14px;
+}
+
+.kf_res_moving .kf_icon_resource {
+    width: 18px;
+    height: 18px;
+}
+
+/* Taps between two of them count too */
 button.kf_res_pill::after {
     content: '';
     position: absolute;
-    inset: -4px -1px;
+    inset: -2px;
+}
+
+/* The workers go above two rows of them: at their usual place they'd be under the first */
+.kf_village_map .kf_uses.kf_uses_up {
+    top: calc(var(--kf-row) * var(--kf-row-step) * var(--kf-tile-h) + 14px);
 }
 
 @media (hover: hover) {
@@ -1239,7 +1260,7 @@ button.kf_res_pill[aria-pressed="true"] {
     position: absolute;
     z-index: 3;
     left: calc(var(--kf-col) * var(--kf-col-step) * var(--kf-tile-w) + var(--kf-tile-w) / 2);
-    top: calc(var(--kf-row) * var(--kf-row-step) * var(--kf-tile-h) + var(--kf-tile-h) * 0.3);
+    top: calc(var(--kf-row) * var(--kf-row-step) * var(--kf-tile-h) + var(--kf-tile-h) * 0.15);   /* clear of the resources */
     transform: translate(-50%, -50%);
     width: 22px;
     height: 22px;
@@ -1663,6 +1684,76 @@ html:has(.kf_tile_panel.kf_sheet) body {
 .kf_tile_panel .kf_pick_actions > .kf_cancel {
     flex: none;
     margin-left: 8px;
+}
+
+/* The ways to pay for an upgrade, when there's more than one: up to three on a line, what each takes one under
+   the other. White with a blue edge, as the resources you can move */
+.kf_tile_panel .kf_pick_ways {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+    gap: 6px;
+}
+
+.kf_pick_way {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    box-sizing: border-box;
+    width: auto;   /* not BGA's */
+    min-height: 48px;
+    margin: 0;
+    padding: 4px;
+    border: 2px solid #1d5ea8;
+    border-radius: 8px;
+    background: #fff;
+    color: #1f2328;
+    font: inherit;
+    font-weight: bold;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+@media (hover: hover) {
+    .kf_pick_way:hover {
+        background: #dce9f7;
+    }
+}
+
+.kf_pick_way:focus-visible {
+    outline: 3px solid #1f2328;
+    outline-offset: 1px;
+}
+
+.kf_cost_part {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.kf_cost_part .kf_icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+}
+
+.kf_cost_part .kf_icon_skill {
+    width: 32px;
+    height: 32px;
+    zoom: 0.5625;   /* 18px, from the sprite's 32px */
+}
+
+/* In a sentence: "Upgrading it costs 1 wood 1 stone" */
+.kf_pick_rule .kf_cost_part {
+    margin-left: 4px;
+    color: #1f2328;
+    font-weight: bold;
+    vertical-align: middle;
+}
+
+.kf_pick_ways ~ .kf_pick_actions {
+    justify-content: flex-end;
 }
 
 /* The workers it takes, or what it still needs */
@@ -2200,16 +2291,16 @@ html:has(.kf_tile_panel.kf_sheet) body {
     zoom: 1.41;
 }
 
-#overall-content .kf_icon_skill {
+:is(#overall-content, .kf_tile_panel) .kf_icon_skill {
     display: inline-block;
     flex: none;
     background-image: url('img/tiles-symbols.png');
 }
 
-#overall-content .kf_icon_skill { width: 32px; height: 32px; zoom: 0.75; }
-#overall-content .kf_icon_skill[data-kf-kind="anvil"] { background-position: -402px -15px; }
-#overall-content .kf_icon_skill[data-kf-kind="pickaxe"] { background-position: -468px -15px; }
-#overall-content .kf_icon_skill[data-kf-kind="saw"] { background-position: -402px -66px; }
+:is(#overall-content, .kf_tile_panel) .kf_icon_skill { width: 32px; height: 32px; zoom: 0.75; }
+:is(#overall-content, .kf_tile_panel) .kf_icon_skill[data-kf-kind="anvil"] { background-position: -402px -15px; }
+:is(#overall-content, .kf_tile_panel) .kf_icon_skill[data-kf-kind="pickaxe"] { background-position: -468px -15px; }
+:is(#overall-content, .kf_tile_panel) .kf_icon_skill[data-kf-kind="saw"] { background-position: -402px -66px; }
 
 /* Your winter tiles: a button with their count and the winter icon (Daniel's drawing). Tiles small
    enough for the panel would be too small to read, so the button shows them in a dialog */
