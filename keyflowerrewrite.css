@@ -741,27 +741,6 @@ button.kf_res_pill {
     opacity: 0.6;
 }
 
-.kf_ebid.kf_moving,
-.kf_ebid.kf_pending {
-    outline: 2px dashed #1a73e8;
-    background: rgba(255, 255, 255, 0.8);
-}
-
-.kf_ebid .kf_chip {
-    font-size: 11px;
-    margin-left: 2px;
-}
-
-.kf_pending {
-    outline: 2px dashed #1a73e8;
-    outline-offset: -1px;
-}
-
-.kf_chip {
-    font-weight: bold;
-    color: #1a5fb4;
-}
-
 /*
  * Workers used on a tile this season (activations.ts), as in the mockup: one row per use, in order,
  * over the illustration, starting 20% from the left and 42% down. Workers are 21px at game size;
@@ -1367,141 +1346,6 @@ button.kf_res_pill[aria-pressed="true"] {
     margin-left: 16px;
 }
 
-/* Choosing a bid in the status bar: a row per color; tap the third worker to take three */
-
-/*
- * Choosing a bid or a use, laid out as in the mockup's status bar. Stacked on phones: the title, the rule
- * line, the Bid/Use switch, the workers, then the buttons at the right. From 700px of status bar, three
- * columns (below). BGA's status bar stays BGA's: its own boxes are only set to
- * `display: contents` while choosing, so the picker's parts can join its grid.
- */
-/* The layout follows the status bar's own width, not the window's: BGA's column on the right takes a
-   varying share of the window (the bar is 780px in a 1027px window) */
-#page-title.kf_picking {
-    container: kf-statusbar / inline-size;
-}
-
-#page-title.kf_picking #maintitlebar_content > div:has(> #pagemaintitletext) {
-    display: grid !important;   /* BGA sets inline-block on it inline */
-    box-sizing: border-box;      /* and width: 100%, which padding would push past the bar's edge */
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    gap: 6px 8px;
-    padding: 4px 8px;   /* 12px from the bar's edges on phones, with BGA's 4px there */
-    text-align: left;
-}
-
-/* Tablets and wider: 20px from the bar's edges */
-@container kf-statusbar (min-width: 500px) {
-    #page-title.kf_picking #maintitlebar_content > div:has(> #pagemaintitletext) {
-        padding: 6px 15px 8px;
-    }
-}
-
-#page-title.kf_picking #generalactions,
-#page-title.kf_picking .kf_pick {
-    display: contents;
-}
-
-#page-title.kf_picking #gotonexttable_wrap,
-#page-title.kf_picking #undoredo_wrap {
-    display: none;
-}
-
-#page-title.kf_picking #active_player_statusbar { grid-column: 1; grid-row: 1; }
-#page-title.kf_picking #pagemaintitletext { grid-column: 2; grid-row: 1; }
-#page-title.kf_picking .kf_pick_rule { grid-column: 2; grid-row: 2; }
-#page-title.kf_picking .kf_pick_modes { grid-column: 2; grid-row: 3; justify-self: start; }
-#page-title.kf_picking .kf_pick_workers { grid-column: 2; grid-row: 4; }
-#page-title.kf_picking .kf_pick_actions { grid-column: 2; grid-row: 5; justify-self: end; margin-top: 10px; }   /* 16px under the workers, with the rows' 6px */
-
-/* From 700px of status bar: what this is in a column of a set width (270px, so nothing moves from one
-   tile to the next), the workers beside it (each color on one line, the colors wrapping as whole rows),
-   and the buttons stacked in a column of their own at the right, the same width, 16px apart. Their
-   column has a set width too: the labels change as you choose ("Bid 2 yellow"), and an auto width would
-   take room from the workers, so their rows jumped between lines. The right margin keeps the buttons off
-   the bar's edge */
-@container kf-statusbar (min-width: 700px) {
-    #page-title.kf_picking #maintitlebar_content > div:has(> #pagemaintitletext) {
-        grid-template-columns: auto 270px minmax(0, 1fr) 150px;
-        grid-template-rows: auto auto 1fr;
-        align-items: start;
-        gap: 4px 20px;
-    }
-    #page-title.kf_picking .kf_pick_workers {
-        grid-column: 3;
-        grid-row: 1 / 4;
-        align-self: stretch;
-        padding-left: 20px;
-        border-left: 1px solid rgb(0 0 0 / 0.12);
-    }
-    #page-title.kf_picking .kf_pick_actions {
-        grid-column: 4;
-        grid-row: 1 / 4;
-        margin-top: 0;
-        align-self: stretch;
-        justify-self: stretch;
-        grid-auto-flow: row;
-        grid-auto-columns: auto;
-        align-content: center;
-    }
-    #page-title.kf_picking .kf_pick_actions > .bgabutton {
-        width: 100%;
-        box-sizing: border-box;
-        white-space: normal;
-    }
-}
-
-/* Phones: the picker is a sheet along the bottom of the screen, and the status bar keeps only the title
-   and Rules. BGA stops keeping the status bar in view once it's taller than a fifth of the window, and
-   with the picker in it, it was about half the screen: scrolling to look at your village took the
-   picker away. The sheet stays while you scroll. Each color's workers stay on one line, scrolling
-   sideways when there are more than fit. Its bottom is left free for BGA's chat buttons, which sit over it (measured in keepAboveSheet) */
-@container kf-statusbar (max-width: 499px) {
-    #page-title.kf_picking .kf_pick {
-        display: grid;
-        position: fixed;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        z-index: 1000;
-        gap: 8px;
-        max-height: 60vh;
-        overflow-y: auto;
-        padding: 12px 12px max(var(--kf-chat-h, 72px), calc(12px + env(safe-area-inset-bottom)));
-        border-radius: 12px 12px 0 0;
-        background: #fff;
-        box-shadow: 0 -2px 12px rgb(0 0 0 / 0.25);
-        /* One column as wide as the screen: left to grow, it took the width of the longest row of
-           workers, and the last workers and Cancel ran off the edge (320px wide, 5 workers of a color) */
-        grid-template-columns: minmax(0, 1fr);
-    }
-    #page-title.kf_picking .kf_pick > * {
-        grid-column: 1;
-        grid-row: auto;
-        margin-top: 0;
-    }
-    #page-title.kf_picking .kf_pick_actions {
-        justify-self: stretch;
-    }
-    /* Room for the focus outline, which the sideways scrolling would cut off */
-    #page-title.kf_picking .kf_pick_row {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        margin: -3px;
-        padding: 3px;
-    }
-    /* Workers keep their size and scroll instead: squeezed, a two-digit count touched the next one */
-    #page-title.kf_picking .kf_pick_row > .kf_pick_worker {
-        flex-shrink: 0;
-    }
-}
-
-/* Room at the end of the page for the sheet, so nothing stays under it (player_turn.ts measures it) */
-html:has(#page-title.kf_picking) body {
-    padding-bottom: var(--kf-sheet-h, 0px);
-}
-
 /*
  * Choosing workers for a tile: a panel beside it (tilepanel.ts places it), or on phones a sheet along the
  * bottom of the screen. The tile's name with its rules, the workers, and the buttons. Wide enough for five
@@ -1655,10 +1499,11 @@ html:has(.kf_tile_panel.kf_sheet) body {
     background: #fff;
 }
 
-/* Bid and Use as wide as each other, and Cancel as wide as its word */
+/* Bid and Use as wide as each other, and Cancel as wide as its word. 16px apart, so a click that misses one
+   doesn't land on the next */
 .kf_tile_panel .kf_pick_actions {
     display: flex;
-    gap: 8px;
+    gap: 16px;
     margin-top: 4px;
 }
 
@@ -1683,7 +1528,6 @@ html:has(.kf_tile_panel.kf_sheet) body {
 
 .kf_tile_panel .kf_pick_actions > .kf_cancel {
     flex: none;
-    margin-left: 8px;
 }
 
 /* The ways to pay for an upgrade, when there's more than one: up to three on a line, what each takes one under
@@ -1784,35 +1628,17 @@ html:has(.kf_tile_panel.kf_sheet) body {
     vertical-align: -0.3em;
 }
 
-/* Under the workers: the one kept to pay for the use */
-.kf_pick_kept {
-    margin-top: 6px;
-}
-
 .kf_pick_rule.kf_pick_error {
     font-weight: bold;
     color: #b3261e;
 }
 
-/* Bid or Use, and Cancel: the same width, 16px apart (side by side; stacked in a wide status bar) */
+/* Bid or Use, and Cancel: the same width, 16px apart */
 .kf_pick_actions {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
     gap: 16px;
-}
-
-/* The column gap sets Cancel apart here, so not its own margin too; and not BGA's phone margins (8px
-   above and below), which made Bid shorter than Cancel */
-#generalactions .kf_pick_actions > .bgabutton {
-    margin: 0;
-}
-
-.kf_pick_workers > .kf_pick_label {
-    margin: 0 0 4px;
-    font-size: 12px;
-    font-weight: bold;
-    color: #57606a;
 }
 
 /* Each color's workers side by side; on phones one color per line, starting together, so each count
@@ -1827,50 +1653,6 @@ html:has(.kf_tile_panel.kf_sheet) body {
     .kf_pick_rows {
         flex-direction: column;
         gap: 6px;
-    }
-}
-
-/* Using a market tile you could also bid on: a switch between the two, under the rule line. One wide
-   button in the worker buttons' style, light grey, with the chosen half white and outlined in blue like
-   a chosen worker (one look for choices; BGA's buttons are for actions) */
-.kf_pick_modes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-    max-width: 320px;
-    border-radius: 8px;
-    background: #eef0f3;
-}
-
-.kf_pick_modes button {
-    min-height: 44px;
-    margin: 0;
-    padding: 0 12px;
-    border: 2px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    color: #333;
-    font: inherit;
-    font-size: 15px;
-    font-weight: bold;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-/* Square where the halves meet, so the chosen half reads as one side of the switch */
-.kf_pick_modes button:first-child { border-radius: 8px 0 0 8px; }
-.kf_pick_modes button:last-child { border-radius: 0 8px 8px 0; }
-
-.kf_pick_modes button[aria-checked="true"] {
-    border-color: #1d5ea8;
-    box-shadow: inset 0 0 0 1px #1d5ea8;
-    background: #fff;
-    color: #1d5ea8;
-}
-
-@media (hover: hover) {
-    .kf_pick_modes button[aria-checked="false"]:hover {
-        border-color: #1d5ea8;
     }
 }
 

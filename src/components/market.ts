@@ -5,7 +5,7 @@ import { hexMark } from "../libs/hexmark";
 import { MoreAnimations } from "../libs/more-animations";
 import { activationRows, activationSummary, PendingUse } from "./activations";
 import { TranslationComponent } from "./translation";
-import { playingPlayerId, seatOrder } from "../libs/players";
+import { seatOrder } from "../libs/players";
 
 /** One bid as shown on a tile. */
 interface ShownBid {
@@ -13,25 +13,12 @@ interface ShownBid {
     color: WorkerColor;
     num: number;
     outbid: boolean;
-    /** Your outbid workers that the bid being chosen would move away. */
-    moving: boolean;
-    /** Workers the bid being chosen adds; 0 for bids already made. */
-    added: number;
 }
 
 /** The edges used for each number of players, in seat order (see seatEdges). */
 const SEAT_EDGES: Record<number, number[]> = {
     1: [3], 2: [3, 0], 3: [3, 5, 1], 4: [3, 4, 0, 1], 5: [3, 4, 5, 0, 1], 6: [3, 4, 5, 0, 1, 2],
 };
-
-/** A bid being chosen: shown on its tile until it's confirmed or cancelled. */
-export interface PendingBid {
-    tileId: number;
-    color: WorkerColor;
-    num: number;
-    /** Tiles your outbid workers would move from. */
-    movedFrom: number[];
-}
 
 /**
  * The market: the tiles up for auction this season, each with every player's bid on it,
@@ -42,7 +29,6 @@ export class MarketComponent extends BaseComponent<MarketLot> {
 
     private selectable = new Set<number>();
     private selected: number | null = null;
-    private pending: PendingBid | null = null;
     private pendingUse: PendingUse | null = null;
 
     public constructor(private bga: Bga<KFPlayer, KFGameDatas>, private translations: TranslationComponent,
@@ -179,14 +165,6 @@ export class MarketComponent extends BaseComponent<MarketLot> {
         [old, tileId].forEach(id => id !== null && this.redraw(id));
     }
 
-    /** Shows a bid being chosen on its tile, and marks the outbid workers it would move. */
-    public setPending(pending: PendingBid | null): void {
-        const touched = (p: PendingBid | null) => p ? [p.tileId, ...p.movedFrom] : [];
-        const ids = new Set([...touched(this.pending), ...touched(pending)]);
-        this.pending = pending;
-        ids.forEach(id => this.redraw(id));
-    }
-
     /** Shows the workers of a use you haven't confirmed on its tile (none, with null). */
     public setPendingUse(use: PendingUse | null): void {
         const ids = new Set([this.pendingUse?.tileId, use?.tileId].filter(id => id != null));
@@ -232,22 +210,9 @@ export class MarketComponent extends BaseComponent<MarketLot> {
         return new Map(seats.map((pid, k) => [pid, edges[k]!]));
     }
 
-    /** What to show for each bid on a tile, including the one being chosen. */
+    /** What to show for each bid on a tile. */
     private shownBids(mt: MarketLot): ShownBid[] {
-        const me = playingPlayerId(this.bga);
-        const pending = this.pending?.tileId == mt.id ? this.pending : null;
-        const moving = this.pending?.movedFrom.includes(mt.id) ?? false;
-        const bids = this.sortedBids(mt);
-        const shown: ShownBid[] = bids.map((b, i) => {
-            const mine = b.player_id == me;
-            // Your pending workers on a tile you already bid on are added to that bid.
-            const added = mine && pending ? pending.num : 0;
-            return { playerId: b.player_id, color: b.workers[0]!, num: b.workers.length + added, outbid: i > 0, moving: mine && moving, added: 0 };
-        });
-        if (pending && !bids.some(b => b.player_id == me)) {
-            shown.push({ playerId: me!, color: pending.color, num: pending.num, outbid: false, moving: false, added: pending.num });
-        }
-        return shown;
+        return this.sortedBids(mt).map((b, i) => ({ playerId: b.player_id, color: b.workers[0]!, num: b.workers.length, outbid: i > 0 }));
     }
 
     private lotDiv(mt: MarketLot): HTMLElement {
@@ -284,22 +249,16 @@ export class MarketComponent extends BaseComponent<MarketLot> {
         );
     }
 
-    private bidClasses(b: ShownBid, base: string): string[] {
-        return [base, b.outbid && !b.added ? 'kf_outbid' : '', b.moving ? 'kf_moving' : '', b.added ? 'kf_pending' : ''];
-    }
-
     /** A bid along one edge: the player's avatar, kept upright, then their workers. */
     private edgeBid(b: ShownBid, edge: number): HTMLElement {
         const player = this.bga.gameui.gamedatas.players[b.playerId]!;
         return Html.div({
-                classes: this.bidClasses(b, 'kf_ebid'),
+                classes: ['kf_ebid', b.outbid ? 'kf_outbid' : ''],
                 attrs: { 'data-kf-player': b.playerId, 'data-kf-edge': edge, 'aria-hidden': true },
                 style: `--kf-player-color: #${player.color}`,
             },
             Html.img({ classes: 'kf_avatar', attrs: { src: this.bga.players.getPlayerAvatarUrl(b.playerId, 32), alt: '' } }),
             workerIcons(b.color, b.num),
-            b.added ? Html.span({ classes: 'kf_chip', text: `+${b.added}` }) : undefined,
-            b.moving ? Html.span({ classes: 'kf_chip', text: `−${b.num}` }) : undefined,
         );
     }
 
