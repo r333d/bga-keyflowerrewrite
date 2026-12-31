@@ -58,6 +58,9 @@ export class WordsComponent {
         formatter.registerFormatter('resource', args => this.wrap(this.known(args.resource, RESOURCES) ? this.resource(args.resource) : args.resource));
         formatter.registerFormatter('skill', args => this.wrap(this.known(args.skill, SKILLS) ? this.tool(args.skill) : args.skill));
         formatter.registerFormatter('tiletype', args => Html.span({ text: this.translations.tileName(args.tiletype) }));
+        // A move in the log has two tiles (resourceMoved)
+        formatter.registerFormatter('from_tiletype', args => Html.span({ text: this.translations.tileName(args.from_tiletype) }));
+        formatter.registerFormatter('to_tiletype', args => Html.span({ text: this.translations.tileName(args.to_tiletype) }));
     }
 
     /** A worker color: "blue", then the blue meeple. */
