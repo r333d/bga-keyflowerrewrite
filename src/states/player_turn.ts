@@ -2,6 +2,7 @@ import { AnimationManager } from "../bgalibs/bga-animations";
 import { MarketComponent, workerIcons } from "../components/market";
 import { PanelsComponent } from "../components/panels";
 import { Pieces } from "../components/pieces";
+import { focusTile, TilePanel } from "../components/tilepanel";
 import { TranslationComponent } from "../components/translation";
 import { TileInfoCardComponent } from "../components/tileinfocard";
 import { VillageComponent } from "../components/village";
@@ -68,38 +69,41 @@ const BASIC_RESOURCES: ResourceType[] = ['iron', 'stone', 'wood'];
 const COLORS: WorkerColor[] = ['red', 'yellow', 'blue', 'green'];
 const SKILLS: SkillType[] = ['anvil', 'pickaxe', 'saw'];
 
-/** The bid or use being chosen in the status bar. */
+type Action = 'bid' | 'use';
+
+/** The workers being chosen for a tile, beside it: once, for a bid or a use. */
 interface Pick {
     tileId: number;
-    /** Bid on a market tile, or use a tile (in the market or a village). */
-    mode: 'bid' | 'use';
-    /** Whether the tile can be both bid on and used (a market tile), so the picker offers the switch. */
-    both: boolean;
-    color: WorkerColor | null;
-    /** Workers from your stock. */
-    fromStock: number;
+    /** What you could do with the tile: a button each. */
+    actions: Action[];
+    /** Workers from your stock, per color: of one color, unless a use may mix them (boat 4b). */
+    stock: Partial<Record<WorkerColor, number>>;
     /** Tiles whose outbid workers move onto this bid or use. */
     moved: number[];
-    /** For a use that costs any worker or any tool: what you pay with. */
+    /** For a use that costs any worker or any skill: what you pay with. */
     payWith: WorkerColor | SkillType | null;
     /** For a use that produces a resource of your choice. */
     resource: ResourceType | null;
-    /** A use that may mix colors (boat 4b: the server sends must_match false), counted per color in mix. */
-    mixing: boolean;
-    mix: Partial<Record<WorkerColor, number>>;
+    /** Whether the tile's rules show in the panel. */
+    rules: boolean;
 }
+
+/** Whether the workers chosen are enough for a bid or a use. If not, what it needs: in short on its button, and in a sentence once pressed. */
+type Check = { ready: true } | { ready: false, hint: string, why: string };
 
 /**
  * Your turn: bid on a market tile, use a tile (in the market or any village), or pass.
- * Tap a tile and the status bar asks for workers, as in the mockup: one row per color you
- * can use, where tapping the third worker takes three, and your outbid bids elsewhere as
- * extra buttons in their color's row. A market tile you could both bid on and use offers a
- * switch; a use also asks what to pay with (when it costs any worker or tool) and which
- * resource to take (Workshop). Your bid shows on the tile as you choose; Bid or Use sends it.
+ * Tap a tile and a panel opens beside it (a sheet at the bottom on phones) with your workers: one row per
+ * color you could use, where tapping the third worker takes three, and your outbid bids elsewhere as extra
+ * buttons in their color's row. You choose them once, then press Bid or Use: a tile you could do both with
+ * has both buttons, and each says what it needs. A use also asks what to pay with (when it costs any worker
+ * or skill) and which resource to take (Workshop). The status bar stays as it was, with Pass.
  */
 export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
 
     private pick: Pick | null = null;
+    /** Escape cancels it, as it closes dialogs. */
+    private readonly panel = new TilePanel(() => this.cancelPick());
     private readonly onTile = (mt: MarketLot) => this.startPick(mt.id);
     private readonly onVillageTile = (t: VillageTile) => this.startPick(t.tile_id);
 
@@ -107,12 +111,6 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
         private villages: VillageComponent, private translations: TranslationComponent, private panels: PanelsComponent, private tileInfoCard: TileInfoCardComponent,
         private animations: MoreAnimations) {
         super(bga, animationManager, { activation_info: {}, bidding_info: {}, tile_adjacencies: {}, upgradeable_tiles: {} });
-        // Escape cancels the picker, as it closes dialogs; not while typing (BGA's chat), and not when a
-        // dialog has already used it (it calls preventDefault)
-        document.addEventListener('keydown', e => {
-            const typing = (e.target as Element | null)?.closest('input, textarea, [contenteditable="true"]');
-            if (e.key == 'Escape' && this.pick && !typing && !e.defaultPrevented) { e.preventDefault(); this.cancelPick(); }
-        });
     }
 
     override onEnteringState(args: PlayerTurnArgs, isCurrentPlayerActive: boolean): void {
@@ -130,12 +128,6 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
      * moved groups leave: they're taken off there here, so everything happens in this one notification.
      */
     async notif_bidMade(args: { player_id: number, marketlot_id: number, full_bid: WorkerColor[], bid_from_stock: WorkerColor[], moved_from: number[] }) {
-        // Your bid is now on the tile: stop showing it as pending, or it's counted twice
-        // until the turn moves on.
-        if (args.player_id == playingPlayerId(this.bga)) {
-            this.market.setPending(null);
-        }
-
         // The bid flies to its tile from where a moved group was drawn, or, with workers from
         // stock only, from the player's panel. Read before the moved groups leave their tiles.
         const from = args.moved_from.map(id => this.market.bidRect(id, args.player_id)).find(r => r)
@@ -227,19 +219,17 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
         this.villages.removeHandler(this.onVillageTile);
         this.market.setSelectable([]);
         this.market.setSelected(null);
-        this.market.setPending(null);
         this.villages.setSelectable([]);
         this.villages.setSelected(null);
-        document.getElementById('page-title')?.classList.remove('kf_picking');
+        this.panel.close();
         this.pick = null;
     }
 
     /** The turn's first step: tiles you can bid on or use are highlighted, and Pass. */
     private showChoices(): void {
         this.pick = null;
-        document.getElementById('page-title')?.classList.remove('kf_picking');
+        this.panel.close();
         this.market.setSelected(null);
-        this.market.setPending(null);
         this.villages.setSelected(null);
         const marketIds = this.bga.gameui.gamedatas.market.map(mt => mt.id);
         this.market.setSelectable(marketIds.filter(id => this.colorsFor(id).length > 0 || this.usable(id)));
@@ -274,7 +264,7 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
      * Your outbid bids, in a color, which could move onto this tile: on other tiles to bid, and also
      * the one on this tile itself to use it (the rules allow it; the designer confirmed, see #63).
      */
-    private movable(tileId: number, color: WorkerColor, action: 'bid' | 'use'): { tileId: number, num: number }[] {
+    private movable(tileId: number, color: WorkerColor, action: Action): { tileId: number, num: number }[] {
         const me = playingPlayerId(this.bga);
         return this.bga.gameui.gamedatas.market
             .filter(mt => (action == 'use' || mt.id != tileId) && this.args.bidding_info[mt.id]?.moveable)
@@ -284,9 +274,9 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
     }
 
     /** The color your workers must have to bid on this tile, or to use it: null if you can choose, or mix them. */
-    private fixedColor(tileId: number, mode: 'bid' | 'use'): WorkerColor | null {
+    private fixedColor(tileId: number, action: Action): WorkerColor | null {
         const bid = this.args.bidding_info[tileId], use = this.args.activation_info[tileId];
-        const color = mode == 'bid' ? bid?.current_bid?.color ?? bid?.color : use?.must_match ? use.color : null;
+        const color = action == 'bid' ? bid?.current_bid?.color ?? bid?.color : use?.must_match ? use.color : null;
         return color && color != 'any' ? color : null;
     }
 
@@ -376,116 +366,123 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
     // --- choosing a bid or use ---
 
     private startPick(tileId: number): void {
-        if (this.pick?.tileId == tileId) { return; }
+        // Already open: the keyboard goes back to it
+        if (this.pick?.tileId == tileId) { this.focusPanel(); return; }
         const inMarket = !!this.market.tile(tileId);
-        const canBid = inMarket && this.colorsFor(tileId).length > 0, canUse = this.usable(tileId);
-        if (!canBid && !canUse) { return; }
-        this.pick = { tileId, mode: canBid ? 'bid' : 'use', both: canBid && canUse, color: null, fromStock: 0, moved: [], payWith: null, resource: null, mixing: false, mix: {} };
-        this.setMode(this.pick, this.pick.mode);
+        const actions: Action[] = [];
+        if (inMarket && this.colorsFor(tileId).length > 0) { actions.push('bid'); }
+        if (this.usable(tileId)) { actions.push('use'); }
+        if (!actions.length) { return; }
+        this.pick = { tileId, actions, stock: {}, moved: [], payWith: null, resource: null, rules: false };
         this.market.setSelected(inMarket ? tileId : null);
         this.villages.setSelected(inMarket ? null : tileId);
-        this.showPick();
-        // Selecting redraws the tile, which loses keyboard focus: it goes to the picker's first choice
-        // instead, so a screen reader reads where you are (the switch, or the first worker)
-        document.querySelector<HTMLElement>('#generalactions [role="radio"][aria-checked="true"], #generalactions .kf_pick_worker')?.focus();
+        this.panel.open(tileId, 'kf_pick_title', ...this.pickContent());
+        // Selecting redraws the tile, which loses keyboard focus: it goes to the first worker instead
+        this.focusPanel();
     }
 
-    /** Back from the picker to the tile it was opened from (Cancel removes the button that had focus). */
+    private focusPanel(): void {
+        this.panel.find('.kf_pick_worker[tabindex="0"]')?.focus({ preventScroll: true });
+    }
+
+    /** Back from the panel to the tile it was opened from (Cancel removes the button that had focus). */
     private cancelPick(): void {
         const tileId = this.pick?.tileId;
         this.showChoices();
-        if (tileId != null) {
-            document.querySelector<HTMLElement>(`#kf_lot_${tileId} .kf_lot_tile, #kf_tile_${tileId}`)?.focus();
-        }
+        if (tileId != null) { focusTile(tileId, { preventScroll: true }); }
     }
 
-    /** Switches between bidding and using; the choice starts over, with the only color preselected. */
-    private setMode(p: Pick, mode: 'bid' | 'use'): void {
-        const colors = mode == 'bid' ? this.colorsFor(p.tileId) : this.useColorsFor(p.tileId);
-        const info = this.args.activation_info[p.tileId];
-        const mixing = mode == 'use' && !!info && this.mayMixActivatingWorkerColors(info);
-        Object.assign(p, { mode, mixing, color: !mixing && colors.length == 1 ? colors[0]! : null, fromStock: 0, moved: [], payWith: null, resource: null, mix: {} });
+    /** Your outbid bids in a color that could move here, with either action. */
+    private movableHere(p: Pick, color: WorkerColor): { tileId: number, num: number }[] {
+        return this.movable(p.tileId, color, p.actions.includes('use') ? 'use' : 'bid');
     }
 
-    private total(p: Pick): number {
-        return Object.values(this.colorCounts(p)).reduce((n, k) => n + k, 0);
-    }
-
-    /** The workers a pick places, per color: from your stock, and the outbid groups it moves. */
-    private colorCounts(p: Pick): Partial<Record<WorkerColor, number>> {
-        const counts: Partial<Record<WorkerColor, number>> = p.mixing ? { ...p.mix } : p.color ? { [p.color]: p.fromStock } : {};
-        COLORS.forEach(c => this.movable(p.tileId, c, p.mode).filter(m => p.moved.includes(m.tileId)).forEach(m => { counts[c] = (counts[c] ?? 0) + m.num; }));
+    /**
+     * The workers a pick would place, per color: from your stock, and the outbid groups it moves. Your
+     * outbid bid on this very tile counts for a use only: for a bid, it's there already.
+     */
+    private colorCounts(p: Pick, action: Action): Partial<Record<WorkerColor, number>> {
+        const counts: Partial<Record<WorkerColor, number>> = {};
+        COLORS.forEach(c => {
+            const n = (p.stock[c] ?? 0) + this.movable(p.tileId, c, action).filter(m => p.moved.includes(m.tileId)).reduce((k, m) => k + m.num, 0);
+            if (n) { counts[c] = n; }
+        });
         return counts;
     }
 
-    /** "1 red, 1 yellow": the colors a pick places, for the button. */
-    private countsText(p: Pick): string {
-        return COLORS.filter(c => (this.colorCounts(p)[c] ?? 0) > 0).map(c => `${this.colorCounts(p)[c]} ${this.translations.color(c)}`).join(', ');
+    private total(p: Pick, action: Action): number {
+        return Object.values(this.colorCounts(p, action)).reduce((n, k) => n + k, 0);
     }
 
+    /** What a pick places, under its number on the button: "red", or "1 red, 1 yellow". */
+    private countsText(p: Pick, action: Action): string {
+        const counts = this.colorCounts(p, action), colors = COLORS.filter(c => counts[c]);
+        return colors.length == 1 ? this.translations.color(colors[0]!) : colors.map(c => `${counts[c]} ${this.translations.color(c)}`).join(', ');
+    }
+
+    /** Whether the workers may be of several colors: for a use only, with boat 4b. */
+    private mayMix(p: Pick): boolean {
+        return p.actions.includes('use') && this.mayMixActivatingWorkerColors(this.args.activation_info[p.tileId]!);
+    }
+
+    /** Choosing a color puts back the others, unless they may mix. */
     private setColor(p: Pick, color: WorkerColor): void {
-        if (p.color != color) {
-            p.color = color;
-            p.fromStock = 0;
-            p.moved = [];
-        }
+        if (this.mayMix(p)) { return; }
+        p.stock = p.stock[color] ? { [color]: p.stock[color] } : {};
+        p.moved = p.moved.filter(id => this.movableHere(p, color).some(m => m.tileId == id));
+    }
+
+    /** The colors for a bid or a use, a row each. */
+    private pickColors(p: Pick): WorkerColor[] {
+        const colors = new Set(p.actions.flatMap(a => a == 'bid' ? this.colorsFor(p.tileId) : this.useColorsFor(p.tileId)));
+        return COLORS.filter(c => colors.has(c));
+    }
+
+    /** Your workers of a color to choose from. Only for a use, without the one that pays its cost; a bid could take that one too. */
+    private pickStock(p: Pick, color: WorkerColor): number {
+        return p.actions.includes('bid') && this.colorsFor(p.tileId).includes(color) ? this.stockOf(color)
+            : this.usableStock(this.args.activation_info[p.tileId]!, color, p);
     }
 
     private showPick(): void {
-        const p = this.pick!;
-        const use = p.mode == 'use';
-        const info = use ? this.args.activation_info[p.tileId]! : null;
-        const type = this.market.tile(p.tileId)?.tiletype ?? this.villages.tile(p.tileId)!.tiletype;
-        const name = this.translations.tileName(type);
-        const need = use ? info!.min : this.needed(p.tileId);
-        const room = use ? info!.max : Infinity;
-        const total = this.total(p);
-        const fixedColor = this.fixedColor(p.tileId, p.mode);
-        const already = use ? 0 : this.args.bidding_info[p.tileId]?.current_bid?.num ?? 0;
-
-        this.market.setPending(!use && p.color && total > 0 ? { tileId: p.tileId, color: p.color, num: total, movedFrom: p.moved } : null);
-
-        // As in the mockup: the title says what this is, the rule line under it what it takes.
-        this.bga.statusBar.setTitle(use ? _('Use ${tile}') : _('Bid on ${tile}'), { tile: name });
-        document.getElementById('page-title')?.classList.add('kf_picking');
-        // The tile's rules, one tap away while choosing (as in the mockup, beside the title)
-        document.getElementById('pagemaintitletext')?.append(' ', this.tileInfoCard.button(type, p.tileId));
-        // Every tap redraws the picker; keyboard focus returns to the button that had it.
+        // Every tap draws the panel again; keyboard focus returns to the button that had it
         const focused = (document.activeElement as HTMLElement | null)?.dataset['kfKey'];
-        this.bga.statusBar.removeActionButtons();
-        // The rule line: what the move takes, with the color's meeple. Pressing Bid or Use too early shows
-        // what's missing here instead, in red (a live region, so it's read out).
-        const ruleText = p.mixing ? (need == 1 ? _('At least 1 worker, any colors. Your boat 4b lets you mix colors here')
-                : this.bga.gameui.format_string(_('At least ${n} workers, any colors. Your boat 4b lets you mix colors here'), { n: String(need) }))
-            : !use && already && fixedColor ? this.bga.gameui.format_string(_('At least ${n} more ${color}'), { n: String(need), color: this.translations.color(fixedColor) })
-            : fixedColor ? this.bga.gameui.format_string(_('At least ${n} ${color}'), { n: String(need), color: this.translations.color(fixedColor) })
-            : this.bga.gameui.format_string(_('At least ${n} of one color'), { n: String(need) });
+        this.panel.show(this.pickContent(focused));
+        if (focused) { this.panel.find(`[data-kf-key="${focused}"]`)?.focus({ preventScroll: true }); }
+    }
+
+    /** The panel: the tile's name with its rules, your workers, what else a use asks for, and the buttons. */
+    private pickContent(focused?: string): HTMLElement[] {
+        const p = this.pick!, fmt = (s: string, args: Record<string, string>) => this.bga.gameui.format_string(s, args);
+        const type = this.market.tile(p.tileId)?.tiletype ?? this.villages.tile(p.tileId)!.tiletype;
+        const info = p.actions.includes('use') ? this.args.activation_info[p.tileId]! : null;
+
+        const rulesButton = Html.button({ classes: 'kf_pick_rules', text: _('Rules'), attrs: { 'aria-expanded': p.rules, 'data-kf-key': 'rules' } });
+        rulesButton.addEventListener('click', () => { p.rules = !p.rules; this.showPick(); });
+        const head = Html.div({ classes: 'kf_pick_head' }, Html.h3({ id: 'kf_pick_title', text: this.translations.tileName(type) }), rulesButton);
+        const rules = p.rules ? this.tileInfoCard.details(type, p.tileId) : undefined;
+
+        // Which workers. Pressing Bid or Use too early shows what's missing here instead, in red (a live region, so it's read out)
+        const fixed = p.actions.map(a => this.fixedColor(p.tileId, a)), fixedColor = fixed.every(c => c == fixed[0]) ? fixed[0] : null;
         const msg = Html.p({ id: 'kf_pick_msg', classes: 'kf_pick_rule', attrs: { role: 'status' } },
-            ruleText, fixedColor ? Html.span({ classes: 'kf_worker', attrs: { 'data-kf-color': fixedColor, 'aria-hidden': 'true' } }) : undefined);
+            this.mayMix(p) ? _('Choose your workers. Your boat 4b lets you mix colors to use the tile')
+                : fixedColor ? fmt(_('Choose your ${color} workers'), { color: this.translations.color(fixedColor) }) : _('Choose workers of one color'),
+            fixedColor && !this.mayMix(p) ? Html.span({ classes: 'kf_worker', attrs: { 'data-kf-color': fixedColor, 'aria-hidden': 'true' } }) : undefined);
+        // Only a use is limited to 6 workers on the tile: with Bid there too, its own button says when it's too many
+        const fits = (total: number) => {
+            if (p.actions.includes('bid') || total <= info!.max) { return true; }
+            this.explain(msg, this.roomText(info!.max));
+            return false;
+        };
+        const widest = info ? 'use' : 'bid';
 
-        const modes = p.both ? Html.div({ classes: 'kf_pick_modes', attrs: { role: 'radiogroup', 'aria-label': this.bga.gameui.format_string(_('What to do with ${tile}'), { tile: name }) } },
-            ...(['bid', 'use'] as const).map(m => {
-                // A radio group: one Tab stop (the chosen half), the arrow keys move between the two
-                const b = Html.button({ text: m == 'bid' ? _('Bid on it') : _('Use it'), attrs: { role: 'radio', 'aria-checked': p.mode == m, tabindex: p.mode == m ? 0 : -1, 'data-kf-key': `mode:${m}` } });
-                const choose = (to: 'bid' | 'use') => {
-                    if (p.mode != to) { this.setMode(p, to); this.showPick(); }
-                    document.querySelector<HTMLElement>(`#generalactions [data-kf-key="mode:${to}"]`)?.focus();
-                };
-                b.addEventListener('click', () => choose(m));
-                b.addEventListener('keydown', e => {
-                    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); choose(m == 'bid' ? 'use' : 'bid'); }
-                });
-                return b;
-            })) : undefined;
-
-        const colors = use ? this.useColorsFor(p.tileId) : this.colorsFor(p.tileId);
-        const rows = colors.map(color => {
-            const stock = use ? this.usableStock(info!, color, p) : this.stockOf(color);
-            const on = p.mixing || p.color == color;
-            const fromStock = p.mixing ? p.mix[color] ?? 0 : on ? p.fromStock : 0;
+        const rows = this.pickColors(p).map(color => {
+            const chosen = p.stock[color] ?? 0;
+            /** Workers chosen besides these, if this color's are chosen. */
+            const others = () => this.mayMix(p) || this.colorCounts(p, widest)[color] ? this.total(p, widest) : 0;
             return Html.div({ classes: 'kf_pick_row', attrs: { role: 'group', 'aria-label': this.translations.color(color) } },
-                ...Array.from({ length: Math.max(0, stock) }, (_x, i) => {
-                    const pressed = i < fromStock;
+                ...Array.from({ length: Math.max(0, this.pickStock(p, color)) }, (_x, i) => {
+                    const pressed = i < chosen;
                     // The number says what a tap takes: the third worker takes three.
                     const b = Html.button({
                             classes: ['kf_pick_worker', 'kf_pick_one', pressed ? 'kf_on' : ''],
@@ -495,16 +492,16 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
                         Html.span({ classes: 'kf_pick_num', text: String(i + 1), attrs: { 'aria-hidden': 'true' } }));
                     // Tapping the nth worker takes n; tapping the last one taken again takes one fewer.
                     b.addEventListener('click', () => {
-                        const next = fromStock == i + 1 ? i : i + 1;
-                        const others = on ? this.total(p) - fromStock : 0;
-                        if (next + others > room) { this.explain(msg, this.roomText(room)); return; }
-                        if (p.mixing) { p.mix[color] = next; } else { this.setColor(p, color); p.fromStock = next; }
+                        const next = chosen == i + 1 ? i : i + 1;
+                        if (!fits(others() - chosen + next)) { return; }
+                        this.setColor(p, color);
+                        p.stock[color] = next;
                         this.showPick();
                     });
                     return b;
                 }),
-                ...this.movable(p.tileId, color, p.mode).map(m => {
-                    const pressed = on && p.moved.includes(m.tileId);
+                ...this.movableHere(p, color).map(m => {
+                    const pressed = p.moved.includes(m.tileId);
                     // Your outbid bid on the tile you're using says so, rather than naming it again
                     const from = m.tileId == p.tileId ? null : this.translations.tileName(this.market.tile(m.tileId)!.tiletype);
                     const where = from ? _('Outbid on ${tile}').replace('${tile}', from) : _('Outbid here');
@@ -515,8 +512,8 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
                         workerIcons(color, m.num),
                         Html.span({ text: where }));
                     b.addEventListener('click', () => {
-                        if (!pressed && (on ? this.total(p) : 0) + m.num > room) { this.explain(msg, this.roomText(room)); return; }
-                        if (!p.mixing) { this.setColor(p, color); }
+                        if (!pressed && !fits(others() + m.num)) { return; }
+                        this.setColor(p, color);
                         p.moved = pressed ? p.moved.filter(id => id != m.tileId) : [...p.moved, m.tileId];
                         this.showPick();
                     });
@@ -524,60 +521,34 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
                 }),
             );
         });
-        const choices = use ? this.choices(p, info!) : [];
-        // As in the mockup: the rule line and the switch under the title, the workers beside them, the
-        // buttons at the right (stacked on phones; the CSS lays it out).
+        const cost = info ? this.costText(p, info) : undefined;
         // The workers, and each choice row, are one Tab stop each, moved inside with the arrow keys
-        const rowsEl = Html.div({ classes: 'kf_pick_rows', attrs: { role: 'group', 'aria-labelledby': 'kf_pick_label' } }, ...rows);
+        const rowsEl = Html.div({ classes: 'kf_pick_rows', attrs: { role: 'group', 'aria-label': _('Your workers'), 'aria-describedby': cost ? `kf_pick_msg ${cost.id}` : 'kf_pick_msg' } }, ...rows);
+        const choices = info ? this.choices(p, info) : [];
         [rowsEl, ...choices].forEach(group => this.rove(group, focused));
-        const workers = Html.div({ classes: 'kf_pick_workers' },
-            Html.div({ id: 'kf_pick_label', classes: 'kf_pick_label', text: _('Tap the workers to use') }),
-            ...choices,
-            rowsEl);
+
+        // Bid and Use first and Cancel after them, as in other BGA games. In red and at the right: BGA's
+        // guidelines reserve red for cancel, undo and exit ("mandatory for UX consistency")
         const actionsEl = Html.div({ classes: 'kf_pick_actions' });
-        const pick = Html.div({ classes: 'kf_pick' }, msg, modes, workers, actionsEl);
-        document.getElementById('generalactions')!.appendChild(pick);
+        p.actions.forEach(a => this.actionButton(p, a, msg, actionsEl));
+        this.bga.statusBar.addActionButton(_('Cancel'), () => this.cancelPick(), { color: 'alert', classes: 'kf_cancel', destination: actionsEl }).dataset['kfKey'] = 'cancel';
 
-        // Bid or Use first and Cancel after it, as in other BGA games.
-        // It's never disabled: pressed too early, it says what's missing and keeps focus.
-
-        const missing = this.missing(p, need, total);
-        if (missing) {
-            const go = this.bga.statusBar.addActionButton(
-                use ? _('Use') : _('Bid'),
-                () => this.explain(msg, missing),
-                { destination: actionsEl });
-            // FIXME: this (attributes) should be supported natively by `addActionButton`.
-            go.setAttribute('aria-describedby', 'kf_pick_msg');
-        } else {
-            this.bga.statusBar.addActionButton(
-                this.buttonText(p),
-                use ? () => this.actActivate() : () => this.actBid(),
-                { destination: actionsEl });
-        }
-        // Cancel in red and set apart on the right: BGA's guidelines reserve red for cancel, undo and exit
-        // ("mandatory for UX consistency"), and grey for disabled.
-        this.bga.statusBar.addActionButton(_('Cancel'), () => this.cancelPick(), { color: 'alert', classes: 'kf_cancel', destination: actionsEl });
-
-        if (focused) {
-            document.querySelector<HTMLElement>(`#generalactions [data-kf-key="${focused}"]`)?.focus();
-        }
+        return [head, ...(rules ? [rules] : []), msg, rowsEl, ...(cost ? [cost] : []), ...choices, actionsEl];
     }
 
-    // FIXME: perhaps Pick should become a class with this, and total, and other functions.
-    private buttonText(p: Pick): string {
-        const total = this.total(p);
-        if (p.mode == 'use') {
-            return p.mixing
-                // FIXME: this is not a great approach (countsText() produces a comma-delited string of counts/colors)
-                ? this.bga.gameui.format_string(_('Use ${countsText}'), { countsText : this.countsText(p) })
-                : this.bga.gameui.format_string(_('Use ${n} ${color}'), { n: String(total), color: this.translations.color(p.color!) });
-        } else {
-            return p.mixing
-                // FIXME: this is not a great approach (countsText() produces a comma-delited string of counts/colors)
-                ? this.bga.gameui.format_string(_('Bid ${countsText}'), { countsText : this.countsText(p) })
-                : this.bga.gameui.format_string(_('Bid ${n} ${color}'), { n: String(total), color: this.translations.color(p.color!) });
-        }
+    /**
+     * Bid or Use: what it does, over what it does it with, or what it still needs. Grey until it has
+     * that, but never disabled: pressed too early, it says what's missing and keeps focus.
+     */
+    private actionButton(p: Pick, action: Action, msg: HTMLElement, to: HTMLElement): void {
+        const check = this.check(p, action), n = this.total(p, action);
+        const more = action == 'bid' && this.args.bidding_info[p.tileId]?.current_bid;
+        const text = action == 'use' ? (n ? _('Use with ${n}') : _('Use')) : more ? (n ? _('Bid ${n} more') : _('Bid more')) : n ? _('Bid ${n}') : _('Bid');
+        const b = this.bga.statusBar.addActionButton(this.bga.gameui.format_string(text, { n: String(n) }),
+            () => { if (!check.ready) { this.explain(msg, check.why); } else if (action == 'use') { void this.actActivate(); } else { void this.actBid(); } },
+            { destination: to, classes: check.ready ? 'kf_go' : 'kf_go kf_not_yet' });
+        b.dataset['kfKey'] = action;
+        b.append(' ', Html.span({ classes: 'kf_go_with', text: check.ready ? this.countsText(p, action) : check.hint }));
     }
 
     /**
@@ -611,8 +582,29 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
             }
             else { return; }
             e.preventDefault();
-            if (next) { items.forEach(b => { b.tabIndex = -1; }); next.tabIndex = 0; next.focus(); }
+            if (next) {
+                items.forEach(b => { b.tabIndex = -1; });
+                next.tabIndex = 0;
+                next.focus();
+                // On phones a row of workers scrolls sideways, and Chrome leaves a worker that's partly
+                // hidden where it is when it gets focus
+                next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
         });
+    }
+
+    /**
+     * What a worker a use costs does to the ones you choose: "1 yellow is kept for the cost" is why a color
+     * shows one worker fewer than you have, or isn't there; when you could bid that one too, "Using it costs
+     * 1 yellow". Only when you could have used that color here.
+     */
+    private costText(p: Pick, info: ActivationInfo): HTMLElement | undefined {
+        const cost = this.costWorker(info, p), fixedColor = this.fixedColor(p.tileId, 'use');
+        if (!cost || (fixedColor && fixedColor != cost && !this.mayMix(p))) { return undefined; }
+        const kept = this.pickStock(p, cost) < this.stockOf(cost);
+        const [before, after] = (kept ? _('1 ${color} is kept for the cost') : _('Using it costs 1 ${color}')).split('${color}');   // the meeple right after its word
+        return Html.p({ id: 'kf_pick_cost', classes: 'kf_pick_rule' },
+            before, this.translations.color(cost), Html.span({ classes: 'kf_worker', attrs: { 'data-kf-color': cost, 'aria-hidden': 'true' } }), after);
     }
 
     private roomText(room: number): string {
@@ -621,7 +613,8 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
 
     /** A use's extra choices: what to pay with (when it costs any worker or tool), and which resource to take. */
     private choices(p: Pick, info: ActivationInfo): HTMLElement[] {
-        const out: HTMLElement[] = [];
+        const out: HTMLElement[] = [], both = p.actions.length > 1;
+        const pay = both ? _('To use it, pay with') : _('Pay with'), take = both ? _('To use it, take') : _('Take');
         const row = (label: string, options: { key: string, value: string, content: Child[], label: string }[], chosen: string | null, set: (v: string) => void) => {
             out.push(Html.div({ classes: 'kf_pick_choice', attrs: { role: 'group', 'aria-label': label } },
                 Html.span({ classes: 'kf_pick_label', text: label, attrs: { 'aria-hidden': 'true' } }),
@@ -632,40 +625,53 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
                 })));
         };
         if (info.worker_cost == 'any') {
-            row(_('Pay with'), COLORS.filter(c => this.stockOf(c) > 0).map(c => ({ key: `pay:${c}`, value: c, content: [workerIcons(c, 1)], label: this.bga.gameui.format_string(_('Pay with 1 ${color}'), { color: this.translations.color(c) }) })),
-                p.payWith, v => { p.payWith = v as WorkerColor; if (p.color == v && p.fromStock > this.usableStock(info, v as WorkerColor, p)) { p.fromStock = this.usableStock(info, v as WorkerColor, p); } });
+            row(pay, COLORS.filter(c => this.stockOf(c) > 0).map(c => ({ key: `pay:${c}`, value: c, content: [workerIcons(c, 1)], label: this.bga.gameui.format_string(_('Pay with 1 ${color}'), { color: this.translations.color(c) }) })),
+                p.payWith, v => { const c = v as WorkerColor; p.payWith = c; p.stock[c] = Math.min(p.stock[c] ?? 0, Math.max(0, this.pickStock(p, c))); });
         }
         if (info.skill_cost == 'any') {
-            row(_('Pay with'), SKILLS.filter(k => this.skills().some(s => s == k)).map(k => ({ key: `pay:${k}`, value: k, content: [Html.span({ classes: 'kf_icon_skill', attrs: { 'data-kf-kind': k } }), this.translations.skill(k)], label: this.bga.gameui.format_string(_('Pay with 1 ${skill}'), { skill: this.translations.skill(k) }) })),
+            row(pay, SKILLS.filter(k => this.skills().some(s => s == k)).map(k => ({ key: `pay:${k}`, value: k, content: [Html.span({ classes: 'kf_icon_skill', attrs: { 'data-kf-kind': k } }), this.translations.skill(k)], label: this.bga.gameui.format_string(_('Pay with 1 ${skill}'), { skill: this.translations.skill(k) }) })),
                 p.payWith, v => { p.payWith = v as SkillType; });
         }
         if (this.needsResource(p.tileId)) {
-            row(_('Take'), BASIC_RESOURCES.map(r => ({ key: `res:${r}`, value: r, content: [Html.span({ classes: 'kf_icon_resource', attrs: { 'data-kf-kind': r, 'aria-hidden': 'true' } }), this.translations.resource(r)], label: this.bga.gameui.format_string(_('Take 1 ${resource}'), { resource: this.translations.resource(r) }) })),
+            row(take, BASIC_RESOURCES.map(r => ({ key: `res:${r}`, value: r, content: [Html.span({ classes: 'kf_icon_resource', attrs: { 'data-kf-kind': r, 'aria-hidden': 'true' } }), this.translations.resource(r)], label: this.bga.gameui.format_string(_('Take 1 ${resource}'), { resource: this.translations.resource(r) }) })),
                 p.resource, v => { p.resource = v as ResourceType; });
         }
         return out;
     }
 
-    /** What the bid or use still needs, or null when it can be sent. */
-    private missing(p: Pick, need: number, total: number): string | null {
-        if (p.mode == 'use') {
-            const info = this.args.activation_info[p.tileId]!;
-            if ((info.worker_cost == 'any' || info.skill_cost == 'any') && !p.payWith) { return _('Choose what to pay with'); }
-            if (this.needsResource(p.tileId) && !p.resource) { return _('Choose a resource to take'); }
+    /** Whether the workers chosen do for a bid or a use, or what that still needs. */
+    private check(p: Pick, action: Action): Check {
+        const info = action == 'use' ? this.args.activation_info[p.tileId]! : null, need = info ? info.min : this.needed(p.tileId);
+        const fmt = (s: string, args: Record<string, string>) => this.bga.gameui.format_string(s, args);
+        const no = (hint: string, why: string): Check => ({ ready: false, hint, why });
+        const mixing = !!info && this.mayMix(p), fixed = mixing ? null : this.fixedColor(p.tileId, action), allowed = info ? this.useColorsFor(p.tileId) : this.colorsFor(p.tileId);
+        const counts = this.colorCounts(p, action), colors = COLORS.filter(c => counts[c]), total = this.total(p, action), color = colors[0];
+
+        if (fixed && colors.some(c => c != fixed)) {
+            const args = { color: this.translations.color(fixed) };
+            return no(fmt(_('${color} only'), args), action == 'bid' ? fmt(_('Only ${color} workers can bid on this tile'), args) : fmt(_('Only ${color} workers can use this tile'), args));
         }
-        if (p.mixing) {
-            return total >= need ? null : total > 0 ? this.bga.gameui.format_string(_('Choose ${n} more'), { n: String(need - total) })
-                : need == 1 ? _('Choose a worker') : this.bga.gameui.format_string(_('Choose at least ${n} workers'), { n: String(need) });
+        if (!mixing && colors.length > 1) { return no(_('one color only'), action == 'bid' ? _('A bid is of one color') : _('A use is of one color')); }
+        if (total < need) {
+            const hint = fmt(_('${n} or more'), { n: String(need) });
+            if (mixing || (color && allowed.includes(color))) {
+                if (total) { return no(hint, mixing ? fmt(_('Choose ${n} more'), { n: String(need - total) }) : fmt(_('Choose ${n} more ${color}'), { n: String(need - total), color: this.translations.color(color!) })); }
+            }
+            return no(hint, need == 1 ? _('Choose a worker')
+                : mixing ? fmt(_('Choose at least ${n} workers'), { n: String(need) })
+                : fixed ? fmt(_('Choose at least ${n} ${color}'), { n: String(need), color: this.translations.color(fixed) })
+                : fmt(_('Choose at least ${n} workers of one color'), { n: String(need) }));
         }
-        if (p.color && total >= need) { return null; }
-        if (p.color && total > 0) {
-            return this.bga.gameui.format_string(_('Choose ${n} more ${color}'), { n: String(need - total), color: this.translations.color(p.color) });
+        if (!info) { return { ready: true }; }
+        if (total > info.max) { return no(fmt(_('${n} at most'), { n: String(info.max) }), this.roomText(info.max)); }
+        if (info.worker_cost == 'any' && !p.payWith || info.skill_cost == 'any' && !p.payWith) { return no(_('choose a payment'), _('Choose what to pay with')); }
+        const cost = this.costWorker(info, p);
+        if (cost && (p.stock[cost] ?? 0) > this.usableStock(info, cost, p)) {
+            const args = { color: this.translations.color(cost) };
+            return no(fmt(_('keep 1 ${color}'), args), fmt(_('Keep 1 ${color}: using the tile costs it'), args));
         }
-        const color = p.color ?? this.fixedColor(p.tileId, p.mode);
-        return color
-            ? this.bga.gameui.format_string(_('Choose at least ${n} ${color}'), { n: String(need), color: this.translations.color(color) })
-            : need == 1 ? _('Choose a worker')
-            : this.bga.gameui.format_string(_('Choose at least ${n} workers of one color'), { n: String(need) });
+        if (this.needsResource(p.tileId) && !p.resource) { return no(_('choose a resource'), _('Choose a resource to take')); }
+        return { ready: true };
     }
 
     private explain(msg: HTMLElement, text: string): void {
@@ -685,16 +691,12 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
         document.getElementById('kf_market_title')?.focus({ preventScroll: true });
     }
 
-    private setFocus(p: Pick) {
-        document.querySelector<HTMLElement>(`#kf_lot_${p.tileId} .kf_lot_tile, #kf_tile_${p.tileId}`)?.focus({ preventScroll: true });
-    }
-
     /** A use that lets you move and upgrade goes on to that (a client state), before anything is sent. */
     private startUpgrading(p: Pick): boolean {
         const { tile_adjacencies: adjacencies, upgradeable_tiles: upgradable } = this.args;
         const { reward } = this.args.activation_info[p.tileId]!, village = this.myVillage();
         if (!reward.upgrades || !village) { return false; }
-        const counts = this.colorCounts(p);
+        const counts = this.colorCounts(p, 'use');
         const args: MoveAndUpgradeArgs = {
             player_id: village.player_id,
             use: { tileId: p.tileId, workers: COLORS.flatMap(c => Array<WorkerColor>(counts[c] ?? 0).fill(c)) },
@@ -710,11 +712,11 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
         if (!p) { console.log("no pick?"); return; }
         await this.bga.actions.performAction('actBid', {
                 market_tile_id: p.tileId,
-                moved_bid_ids: p.moved,
-                num_workers_from_stock: p.fromStock,
-                color: this.pick!.color!,
+                moved_bid_ids: p.moved.filter(id => id != p.tileId),   // for a bid, your workers here are there already
+                num_workers_from_stock: this.stockChosen(p).length,
+                color: COLORS.find(c => this.colorCounts(p, 'bid')[c]),
             });
-        this.setFocus(p);
+        focusTile(p.tileId, { preventScroll: true });
     }
 
     private async actActivate(): Promise<void> {
@@ -722,29 +724,25 @@ export class PlayerTurnState extends BaseState<PlayerTurnArgs> {
         if (!p) { console.log("no pick?"); return; }
         if (this.startUpgrading(p)) { return; }
         await this.bga.actions.performAction('actActivateProduce', this.activateArgs(p));
-        this.setFocus(p);
+        focusTile(p.tileId, { preventScroll: true });
     }
 
-    /** A use, as actActivate takes it. */
+    /** The workers chosen from your stock; the moved groups' come with moved_bid_ids. */
+    private stockChosen(p: Pick): WorkerColor[] {
+        return COLORS.flatMap(c => Array<WorkerColor>(p.stock[c] ?? 0).fill(c));
+    }
+
+    /** A use, as actActivateProduce takes it. */
     private activateArgs(p: Pick): Record<string, unknown> {
         // Workers per color (the server takes several colors for boat 4b), what pays the cost, and the resource taken.
         const info = this.args.activation_info[p.tileId]!;
-        let fromStock : WorkerColor[] = [];
-        // From your stock only: the moved groups' workers come with moved_bid_ids
-        if (p.mixing) {
-            COLORS.forEach(c => {
-                fromStock.push(... Array(p.mix[c] ?? 0).fill(c));
-            });
-        } else {
-            fromStock = Array(p.fromStock).fill(p.color);
-        }
         return {
             tile_id: p.tileId,
             moved_bid_ids: p.moved,
             worker_pmt: this.costWorker(info, p),
             skill_pmt: this.costSkill(info, p),
             resource_type_reward: p.resource,
-            from_stock: JSON.stringify(fromStock),
+            from_stock: JSON.stringify(this.stockChosen(p)),
         };
     }
 }

@@ -116,11 +116,16 @@ export class TileInfoCardComponent {
             next.color ? this.words.color(next.color) : this.words.anyWorkers())];
     }
 
+    /** A tile's rules and what's on it now, for the panel where you choose what to do with it. */
+    public details(tiletype: TileType, tileId: number): HTMLElement {
+        return Html.div({}, this.list(tiletype), this.renderedContents(tileId));
+    }
+
     /**
      * Resting the mouse on a tile, or holding a finger on it, shows its card beside it: the name, the rules
      * and what's on it. The mouse's card goes when the mouse leaves; the finger's stays, as after a tap
      * (toggleCard). Either goes on a tap elsewhere, a key or scrolling. The mouse's not when tooltips are
-     * off in BGA's preferences.
+     * off in BGA's preferences, nor while you choose workers, as it would cover them.
      */
     public showOnHover(main: HTMLElement): void {
         const tileAt = (e: Event) => {
@@ -136,7 +141,7 @@ export class TileInfoCardComponent {
             this.hovered = key;
             if (key && key != this.clicked) { this.clicked = null; }
             if (tile && key != this.clicked && !(this.bga.gameui as any).bHideTooltips) {
-                this.hoverTimer = window.setTimeout(() => { if (tile.isConnected && !this.cardFor) { this.showCard(tile); } }, HOVER_MS);
+                this.hoverTimer = window.setTimeout(() => { if (tile.isConnected && !this.cardFor && !document.querySelector('.kf_tile_panel')) { this.showCard(tile); } }, HOVER_MS);
             }
         });
         main.addEventListener('pointerleave', () => { window.clearTimeout(this.hoverTimer); if (!this.cardFor) { this.hideCard(); } this.hovered = null; });

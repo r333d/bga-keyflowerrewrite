@@ -1431,6 +1431,253 @@ button.kf_res_pill[aria-pressed="true"] {
     }
 }
 
+/* Phones: the picker is a sheet along the bottom of the screen, and the status bar keeps only the title
+   and Rules. BGA stops keeping the status bar in view once it's taller than a fifth of the window, and
+   with the picker in it, it was about half the screen: scrolling to look at your village took the
+   picker away. The sheet stays while you scroll. Each color's workers stay on one line, scrolling
+   sideways when there are more than fit. Its bottom is left free for BGA's chat buttons, which sit over it (measured in keepAboveSheet) */
+@container kf-statusbar (max-width: 499px) {
+    #page-title.kf_picking .kf_pick {
+        display: grid;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 1000;
+        gap: 8px;
+        max-height: 60vh;
+        overflow-y: auto;
+        padding: 12px 12px max(var(--kf-chat-h, 72px), calc(12px + env(safe-area-inset-bottom)));
+        border-radius: 12px 12px 0 0;
+        background: #fff;
+        box-shadow: 0 -2px 12px rgb(0 0 0 / 0.25);
+        /* One column as wide as the screen: left to grow, it took the width of the longest row of
+           workers, and the last workers and Cancel ran off the edge (320px wide, 5 workers of a color) */
+        grid-template-columns: minmax(0, 1fr);
+    }
+    #page-title.kf_picking .kf_pick > * {
+        grid-column: 1;
+        grid-row: auto;
+        margin-top: 0;
+    }
+    #page-title.kf_picking .kf_pick_actions {
+        justify-self: stretch;
+    }
+    /* Room for the focus outline, which the sideways scrolling would cut off */
+    #page-title.kf_picking .kf_pick_row {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        margin: -3px;
+        padding: 3px;
+    }
+    /* Workers keep their size and scroll instead: squeezed, a two-digit count touched the next one */
+    #page-title.kf_picking .kf_pick_row > .kf_pick_worker {
+        flex-shrink: 0;
+    }
+}
+
+/* Room at the end of the page for the sheet, so nothing stays under it (player_turn.ts measures it) */
+html:has(#page-title.kf_picking) body {
+    padding-bottom: var(--kf-sheet-h, 0px);
+}
+
+/*
+ * Choosing workers for a tile: a panel beside it (tilepanel.ts places it), or on phones a sheet along the
+ * bottom of the screen. The tile's name with its rules, the workers, and the buttons. Wide enough for five
+ * workers of a color on a line; more wrap in the panel, and scroll sideways in the sheet.
+ */
+.kf_tile_panel {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 900;
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);   /* never wider than the panel, however long a row of workers */
+    gap: 10px;
+    width: 348px;
+    padding: 12px 14px 14px;
+    border: 1px solid #c3c9d0;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+    font-size: 14px;
+    text-align: left;
+}
+
+/* Its point, towards the tile, level with the tile's middle: the panel is part of the tile, not a window */
+.kf_tile_panel:not(.kf_sheet)::before {
+    content: "";
+    position: absolute;
+    top: calc(var(--kf-point) - 9px);
+    width: 16px;
+    height: 16px;
+    border: solid #c3c9d0;
+    background: #fff;
+    transform: rotate(45deg);
+}
+
+.kf_tile_panel[data-kf-side="right"]::before {
+    left: -9px;
+    border-width: 0 0 1px 1px;
+}
+
+.kf_tile_panel[data-kf-side="left"]::before {
+    right: -9px;
+    border-width: 1px 1px 0 0;
+}
+
+/* With a mouse, beside the tile: smaller, so it covers less of the board. Fingers keep their 44px */
+@media (hover: hover) and (pointer: fine) {
+    .kf_tile_panel:not(.kf_sheet) {
+        gap: 6px;
+        width: 306px;
+        padding: 8px 10px 10px;
+    }
+
+    .kf_tile_panel:not(.kf_sheet) .kf_pick_worker {
+        min-height: 36px;
+    }
+
+    .kf_tile_panel:not(.kf_sheet) .kf_pick_one {
+        gap: 4px;
+        min-width: 53px;
+        padding: 0 4px;
+    }
+
+    .kf_tile_panel:not(.kf_sheet) .kf_pick_rows {
+        gap: 4px;
+    }
+
+    .kf_tile_panel:not(.kf_sheet) .kf_pick_rules {
+        min-height: 32px;
+    }
+
+    .kf_tile_panel:not(.kf_sheet) .kf_pick_actions > .bgabutton {
+        min-height: 42px;
+        padding: 3px 8px;
+    }
+}
+
+.kf_tile_panel.kf_sheet {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 1000;
+    width: auto;
+    max-height: 60vh;
+    overflow-y: auto;
+    /* Its bottom is left free for BGA's chat buttons, which sit over it (measured in tilepanel.ts) */
+    padding: 12px 12px max(var(--kf-chat-h, 72px), calc(12px + env(safe-area-inset-bottom)));
+    border: 0;
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -2px 12px rgb(0 0 0 / 0.25);
+}
+
+/* Room at the end of the page for the sheet, so nothing stays under it */
+html:has(.kf_tile_panel.kf_sheet) body {
+    padding-bottom: var(--kf-sheet-h, 0px);
+}
+
+/* Each color's workers stay on one line there, with room for the focus outline, which the scrolling would
+   cut off, and keep their size: squeezed, a two-digit count touched the next one */
+.kf_sheet .kf_pick_row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: -3px;
+    padding: 3px;
+}
+
+.kf_sheet .kf_pick_row > .kf_pick_worker {
+    flex-shrink: 0;
+}
+
+.kf_tile_panel .kf_pick_rows {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 6px;
+}
+
+.kf_tile_panel .kf_pick_choice {
+    margin: 0;
+}
+
+.kf_pick_head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.kf_pick_head h3 {
+    margin: 0;
+    font-size: 16px;
+}
+
+/* Rules opens and closes them here: a button that's lighter than Bid and Use */
+.kf_pick_rules {
+    flex: none;
+    width: auto;   /* BGA makes buttons full width */
+    min-height: 36px;
+    margin: 0;
+    padding: 0 12px;
+    border: 2px solid transparent;
+    border-radius: 8px;
+    background: #eef0f3;
+    color: #1d5ea8;
+    font: inherit;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.kf_pick_rules[aria-expanded="true"] {
+    border-color: #1d5ea8;
+    background: #fff;
+}
+
+/* Bid and Use as wide as each other, and Cancel as wide as its word */
+.kf_tile_panel .kf_pick_actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.kf_tile_panel .kf_pick_actions > .bgabutton {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 48px;
+    height: auto;
+    margin: 0;
+    padding: 4px 8px;
+    line-height: 1.2;
+    white-space: normal;
+}
+
+.kf_tile_panel .kf_go {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.kf_tile_panel .kf_pick_actions > .kf_cancel {
+    flex: none;
+    margin-left: 8px;
+}
+
+/* The workers it takes, or what it still needs */
+.kf_go_with {
+    font-size: 12px;
+    font-weight: normal;
+}
+
+.kf_tile_panel .kf_pick_actions > .kf_not_yet {
+    border-color: #e4e7eb;
+    background: #e4e7eb;
+    color: #4f5761;
+    text-shadow: none;   /* BGA's dark one is for white text on blue: it blurred this dark text */
+}
+
 .kf_pick_rule {
     margin: 0;
     font-size: 13px;
@@ -1444,6 +1691,11 @@ button.kf_res_pill[aria-pressed="true"] {
     height: 1.25em;
     margin-left: 0.15em;
     vertical-align: -0.3em;
+}
+
+/* Under the workers: the one kept to pay for the use */
+.kf_pick_kept {
+    margin-top: 6px;
 }
 
 .kf_pick_rule.kf_pick_error {
@@ -2208,6 +2460,7 @@ button.kf_res_pill[aria-pressed="true"] {
 }
 
 .kf_tile_card.kf_stays {
+    z-index: 1100;   /* over the sheet of workers */
     pointer-events: auto;
 }
 

@@ -27,6 +27,16 @@ export class PanelPositioner {
         });
     }
 
+    /** The same, but also between the sides of `box`. */
+    public between(box: Box): PanelPositioner {
+        return new PanelPositioner({ ...this.area, left: Math.max(this.area.left, box.left), right: Math.min(this.area.right, box.right) });
+    }
+
+    /** Whether any of a box's height is in the area. */
+    public shows(box: Box): boolean {
+        return box.bottom > this.area.top && box.top < this.area.bottom;
+    }
+
     /** At the right of `box`, or else at its left, their tops in line. Null when neither side has room. */
     public beside(box: Box, panel: { width: number, height: number }, gap = GAP): { left: number, top: number, side: 'left' | 'right' } | null {
         const right = box.right + gap, left = box.left - gap - panel.width, top = this.topWithin(box.top, panel.height);
@@ -51,8 +61,16 @@ export class PanelPositioner {
     }
 }
 
+/** The room a panel's point needs from the panel's corners, which are round. */
+const POINT = 20;
+
+/** How far down the panel its point goes, to be level with the middle of `box`. */
+export function pointAt(box: Box, panelTop: number, panelHeight: number): number {
+    return Math.max(POINT, Math.min((box.top + box.bottom) / 2 - panelTop, panelHeight - POINT));
+}
+
 /** The top of BGA's round chat and log buttons, which sit over the bottom of the screen on phones; the window's bottom without them. */
-function chatTop(): number {
+export function chatTop(): number {
     return Math.min(window.innerHeight, ...Array.from(document.querySelectorAll<HTMLElement>('#chatbar .chatwindow.collapsed, #chatbar .chatwindow.collapsed *'))
         .map(el => el.getBoundingClientRect()).filter(r => r.width > 0 && r.top < window.innerHeight).map(r => r.top));
 }
