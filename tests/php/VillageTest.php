@@ -431,4 +431,58 @@ final class VillageTest extends TestBase {
             $village->placeableOrientations(RowCol::neighbor($home->rowcol, Direction::NORTH), TileType::TURN_ORDER_2)
         );
     }
+
+    public function testAccessibleNeighborTiles_justHome(): void {
+        $home = $this->makeTile(TileType::HOME1);
+        $village = $this->makeVillage([$home]);
+
+        $this->assertEquals(
+            [],
+            $village->accessibleNeighborTiles($home->rowcol)
+        );
+    }
+
+    public function testAccessibleNeighborTiles_onlyNeighbors(): void {
+        $home = $this->makeTile(TileType::HOME1);
+        $village = $this->makeVillage([$home]);
+        $woodcutter = $this->makeTile(TileType::WOODCUTTER, 48, 50);
+        $village->placeTile($woodcutter);
+        $goldmine = $this->makeTile(TileType::GOLDMINE, 46, 50);
+        $village->placeTile($goldmine);
+        // too far away
+        $village->placeTile($this->makeTile(TileType::ALEHOUSE, 51, 51));
+        // not connected by road
+        $village->placeTile($this->makeTile(TileType::KEYSTONEQUARRY, 51, 49));
+
+        $this->assertEqualsCanonicalizing(
+            [$home, $goldmine],
+            $village->accessibleNeighborTiles($woodcutter->rowcol)
+        );
+    }
+
+    public function testAccessibleNeighborTiles_boat2a(): void {
+        $home = $this->makeTile(TileType::HOME1);
+        $village = $this->makeVillage([$home]);
+        $village->placeTile($this->makeTile(TileType::BOAT2A, 52, 50));
+
+        $woodcutter = $this->makeTile(TileType::WOODCUTTER, 48, 50);
+        $village->placeTile($woodcutter);
+
+        $goldmine = $this->makeTile(TileType::GOLDMINE, 46, 50);
+        $village->placeTile($goldmine);
+
+        $stable = $this->makeTile(TileType::STABLE, 49, 51);
+        $village->placeTile($stable);
+
+        // boats can't be transported into
+        $village->placeTile($this->makeTile(TileType::BOAT1A, 47, 49, Direction::NORTHEAST));
+
+        // too far away
+        $village->placeTile($this->makeTile(TileType::ALEHOUSE, 51, 51));
+
+        $this->assertEqualsCanonicalizing(
+            [$home, $goldmine, $stable],
+            $village->accessibleNeighborTiles($woodcutter->rowcol)
+        );
+    }
 }
