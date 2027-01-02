@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { EdgeType } from '../../src/kfdata';
-import { freeSides, joinsAt, LaidTile, sideAt } from '../../src/libs/sides';
+import { freeSides, joinsAt, laidJoins, LaidTile, sideAt } from '../../src/libs/sides';
 
 const R: EdgeType = 'road', W: EdgeType = 'water', O: EdgeType = 'open';
 // As the server has them (TileType.php): Home 1, and the Woodcutter with roads on four sides
@@ -20,6 +20,14 @@ describe('sides', () => {
         assert.deepEqual(joinsAt(5250, at, EDGES as any), [{ dir: 1, edge: W, tiletype: 'home1' }], 'under Home: its river');
         assert.deepEqual(joinsAt(4850, at, EDGES as any), [{ dir: 4, edge: R, tiletype: 'home1' }], 'above Home: its road');
         assert.deepEqual(joinsAt(5050, at, EDGES as any), []);
+    });
+
+    it('gives both sides of a join, which can differ with boat 2a', () => {
+        const cutter: LaidTile = { tiletype: 'woodcutter', orientation: 1 };
+        const above = new Map([[5050, HOME], [4850, cutter]]), under = new Map([[5050, HOME], [5250, cutter]]);
+        assert.deepEqual(laidJoins(4850, cutter, above, EDGES as any), [{ dir: 4, own: R, edge: R, tiletype: 'home1' }]);
+        assert.deepEqual(laidJoins(5250, cutter, under, EDGES as any), [{ dir: 1, own: R, edge: W, tiletype: 'home1' }], 'its road, Home\'s river');
+        assert.deepEqual(laidJoins(5050, HOME, under, EDGES as any), [{ dir: 4, own: W, edge: R, tiletype: 'woodcutter' }], 'the same join from Home');
     });
 
     it('lists a tile\'s roads and rivers that meet nothing yet', () => {

@@ -31,6 +31,14 @@ export function joinsAt(rowcol: number, at: Map<number, LaidTile>, edges: TileEd
         ({ dir, edge: sideAt(edges[value.tiletype], value.orientation, (dir + 2) % 6 + 1), tiletype: value.tiletype }));
 }
 
+/**
+ * A laid tile's sides that meet another tile, with what it has there itself (`own`). Next to the other
+ * tile's side (`edge`) that's nearly always the same, but boat 2a lets you place tiles that don't match.
+ */
+export function laidJoins(rowcol: number, tile: LaidTile, at: Map<number, LaidTile>, edges: TileEdges): (Join & { own: EdgeType })[] {
+    return joinsAt(rowcol, at, edges).map(j => ({ ...j, own: sideAt(edges[tile.tiletype], tile.orientation, j.dir) }));
+}
+
 /** A laid tile's roads and rivers that don't meet another tile yet: the directions of each. */
 export function freeSides(rowcol: number, tile: LaidTile, at: Map<number, LaidTile>, edges: TileEdges): { road: number[], water: number[] } {
     const joined = new Set(around(rowcol, at).map(n => n.dir));

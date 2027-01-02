@@ -1,6 +1,6 @@
 import { EdgeType, KFGameDatas, KFPlayer, TileType } from "../kfdata";
 import { andList } from "../libs/placement";
-import { freeSides, joinsAt, LaidTile } from "../libs/sides";
+import { freeSides, joinsAt, laidJoins, LaidTile } from "../libs/sides";
 import { TranslationComponent } from "./translation";
 
 /**
@@ -23,9 +23,10 @@ export class SideWords {
     /**
      * A laid tile's sides: those that meet another tile, then its free roads and rivers (the rest is grass).
      * "Road south to Miner. Grass south-east, next to Keystone quarry. Free sides: road north, river south-west."
+     * With boat 2a, sides that don't match: "River north, next to a road on Woodcutter."
      */
     public laid(rowcol: number, tile: LaidTile, at: Map<number, LaidTile>): string {
-        const joins = joinsAt(rowcol, at, this.edges).map(j => this.join(j.edge)
+        const joins = laidJoins(rowcol, tile, at, this.edges).map(j => (j.own == j.edge ? this.join(j.own) : this.mismatch(j.own, j.edge))
             .replace('${direction}', this.direction(j.dir)).replace('${tile}', this.translations.tileName(j.tiletype)));
         const { road, water } = freeSides(rowcol, tile, at, this.edges);
         const free = [
@@ -54,6 +55,13 @@ export class SideWords {
             road: _('Road ${direction} to ${tile}.'), water: _('River ${direction} to ${tile}.'),
             open: _('Grass ${direction}, next to ${tile}.'),
         }[edge];
+    }
+
+    private mismatch(own: EdgeType, other: EdgeType): string {
+        return {
+            road: _('Road ${direction}, next to ${side} on ${tile}.'), water: _('River ${direction}, next to ${side} on ${tile}.'),
+            open: _('Grass ${direction}, next to ${side} on ${tile}.'),
+        }[own].replace('${side}', { road: _('a road'), water: _('a river'), open: _('grass') }[other]);
     }
 
     private direction(dir: number): string {
